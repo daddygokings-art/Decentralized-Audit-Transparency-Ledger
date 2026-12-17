@@ -9,11 +9,55 @@ import { GraphQLError } from "graphql";
 import { typeDefs } from "./schema";
 import { createEventLoaders, resolvers } from "./resolvers";
 import { validateKey } from "../../rest/src/keys";
-import type { Role } from "../../rest/src/keys";
+import type { Role } from "./auth";
 
-const PORT = parseInt(process.env.PORT ?? "4000", 10);
-const API_KEY = process.env.API_KEY ?? "dev-key";
-const MAX_WS_CONNECTIONS = parseInt(process.env.MAX_WS_CONNECTIONS ?? "100", 10);
+export interface ServerConfig {
+  port: number;
+  apiKey: string;
+  maxWsConnections: number;
+}
+
+function parsePositiveInt(value: string | undefined, fallback: number): number {
+  const parsed = Number.parseInt(value ?? "", 10);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+export function getServerConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
+  return {
+    port: parsePositiveInt(env.PORT, 4000),
+    apiKey: env.API_KEY ?? "dev-key",
+    maxWsConnections: parsePositiveInt(env.MAX_WS_CONNECTIONS, 100),
+  };
+}
+
+const { port: PORT, maxWsConnections: MAX_WS_CONNECTIONS } = getServerConfig();
+
+export function healthPayload(startedAt: number, now = Date.now()) {
+  return {
+    status: "ok",
+    service: "graphql",
+    uptime: Math.floor((now - startedAt) / 1000),
+    timestamp: new Date(now).toISOString(),
+  };
+}
+
+export function metricsPayload(startedAt: number, now = Date.now()): string {
+  return [
+    "# HELP graphql_uptime_seconds GraphQL service uptime",
+    "# TYPE graphql_uptime_seconds gauge",
+    `graphql_uptime_seconds ${Math.floor((now - startedAt) / 1000)}`,
+  ].join("\n");
+}
+
+export function graphqlValidation(req: any, res: any, next: () => void): void {
+  if (req.method === "POST" && req.path === "/graphql") {
+    if (!req.body || typeof req.body !== "object" || typeof req.body.query !== "string") {
+      res.status(400).json({ errors: [{ message: "GraphQL query must be a string" }] });
+      return;
+    }
+  }
+  next();
+}
 
 const schema = makeExecutableSchema({ typeDefs, resolvers });
 
@@ -44,7 +88,7 @@ async function main() {
         const connectionParams = (ctx.connectionParams ?? {}) as Record<string, string>;
         const apiKey = connectionParams["x-api-key"] ?? connectionParams.authorization?.replace("Bearer ", "");
         const record = apiKey ? validateKey(apiKey) : null;
-        return { apiKey, role: record?.role, subscriptionAuthRequired: true };
+        return { apiKey, role: record?.role as Role | undefined, subscriptionAuthRequired: true };
       },
     },
     wsServer,
@@ -76,7 +120,7 @@ async function main() {
         if (apiKey) {
           const record = validateKey(apiKey);
           if (record) {
-            role = record.role;
+            role = record.role as Role;
           }
         }
         return { apiKey, role, eventLoaders: createEventLoaders() };
@@ -88,12 +132,7 @@ async function main() {
   const graphqlStartTime = Date.now();
 
   app.get("/healthz", (_req, res) => {
-    res.json({
-      status: "ok",
-      service: "graphql",
-      uptime: Math.floor((Date.now() - graphqlStartTime) / 1000),
-      timestamp: new Date().toISOString(),
-    });
+    res.json(healthPayload(graphqlStartTime));
   });
 
   app.get("/readyz", (_req, res) => {
@@ -117,22 +156,12 @@ async function main() {
   });
 
   app.get("/health", (_req, res) => {
-    res.json({
-      status: "ok",
-      service: "graphql",
-      uptime: Math.floor((Date.now() - graphqlStartTime) / 1000),
-      timestamp: new Date().toISOString(),
-    });
+    res.json(healthPayload(graphqlStartTime));
   });
 
   app.get("/metrics", (_req, res) => {
-    const lines = [
-      "# HELP graphql_uptime_seconds GraphQL service uptime",
-      "# TYPE graphql_uptime_seconds gauge",
-      `graphql_uptime_seconds ${Math.floor((Date.now() - graphqlStartTime) / 1000)}`,
-    ];
     res.setHeader("Content-Type", "text/plain; version=0.0.4");
-    res.send(lines.join("\n"));
+    res.send(metricsPayload(graphqlStartTime));
   });
 
   await new Promise<void>((resolve) => httpServer.listen(PORT, resolve));
@@ -140,7 +169,9 @@ async function main() {
   console.log(`Subscriptions via ws://localhost:${PORT}/graphql`);
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}
