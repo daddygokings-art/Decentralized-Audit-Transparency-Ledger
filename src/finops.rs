@@ -30,6 +30,17 @@
 //! [`FINOPS_TTL_BUMP_THRESHOLD_LEDGERS`] (~10 days). Hot read paths re-bump
 //! the same policy so archival never hits a key that is actively serving
 //! traffic, keeping the persistent rent footprint bounded.
+//!
+//! ## Integrator sequence
+//!
+//! 1. An Admin registers a cost center and budget; a Submitter allocates
+//!    costs and creates chargebacks/showbacks; an Auditor approves
+//!    chargebacks, records resources/anomalies, and resolves anomalies.
+//! 2. Every mutation is RBAC-gated, TTL-bumped, and audit-emitted in that
+//!    order; a denied or invalid call reverts with a typed error and
+//!    applies no state change.
+//! 3. Reads (getters, dashboards, summaries, paginated queries) are
+//!    public showback semantics and never mutate state.
 
 use soroban_sdk::xdr::ToXdr;
 use soroban_sdk::{
@@ -41,6 +52,16 @@ use crate::rbac::{RbacManager, Role};
 
 // ── Error Codes ──────────────────────────────────────────────────────────
 
+/// Typed failure modes for FinOps entrypoints (codes 9000-9014).
+///
+/// Entrypoints fail by panicking with one of these codes via
+/// `panic_with_error!`; a failed call applies no state change. Callers
+/// must treat `UnauthorizedAccess` as an authorization failure (the
+/// caller lacked the minimum RBAC role, see `require_role`), the
+/// `*NotFound` variants as missing-record errors, the `*AlreadyExists`
+/// variants as idempotency conflicts, and the remaining variants as
+/// validation/bounds failures on caller-supplied amounts, periods,
+/// allocations, counters, or configured limits.
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[repr(u32)]
@@ -85,6 +106,17 @@ pub const FINOPS_TTL_EXTEND_LEDGERS: u32 = 1_209_600;
 pub const FINOPS_TTL_BUMP_THRESHOLD_LEDGERS: u32 = 172_800;
 
 /// Extend the TTL of a persistent finops state key (issue #861).
+///
+/// Precondition: `key` identifies a persistent entry (written or about to
+/// be written by the caller); `env` is the caller's host environment.
+/// Invariant: after the call the entry's remaining TTL is at least
+/// `FINOPS_TTL_BUMP_THRESHOLD_LEDGERS`, extended toward
+/// `FINOPS_TTL_EXTEND_LEDGERS` when below that threshold; entries already
+/// above the threshold are left unchanged. This helper performs no
+/// authorization check and never fails with a `FinOpsError` — callers must
+/// gate mutations through `require_role` first. Sequence for integrators:
+/// authorize, write the record, `bump_ttl` its key (and any index key),
+/// then `emit_audit`.
 fn bump_ttl(env: &Env, key: &DataKey) {
     env.storage().persistent().extend_ttl(
         key,
@@ -97,6 +129,7 @@ fn bump_ttl(env: &Env, key: &DataKey) {
 
 /// Outcome tags for audit-trail events.
 pub const AUDIT_OUTCOME_OK: &str = "ok";
+/// Audit outcome tag recorded when RBAC gating rejects a caller.
 pub const AUDIT_OUTCOME_DENIED: &str = "denied";
 /// Topic used by every finops audit-trail event.
 pub const AUDIT_TOPIC: &str = "finops_audit";
@@ -112,6 +145,14 @@ pub const AUDIT_TOPIC: &str = "finops_audit";
 /// | allocate cost / chargeback / showback        | Submitter    |
 ///
 /// Reads remain public (showback semantics).
+///
+/// Preconditions: `caller` is the authenticated invoker address and `op`
+/// is a short, stable operation name used in the audit topic. On success
+/// this returns normally and writes nothing. On failure it first emits a
+/// denied audit event (zero record id, `AUDIT_OUTCOME_DENIED`, RBAC error
+/// code) and then panics with that RBAC error, so the whole invocation
+/// reverts and no state change from the caller is applied. Callers must
+/// invoke this before any mutation.
 fn require_role(env: &Env, caller: &Address, min_role: Role, op: &str) {
     if let Err(err) = RbacManager::require_active_role_min(env, caller, min_role) {
         emit_audit(env, op, caller, &zero_id(env), AUDIT_OUTCOME_DENIED, err as u32);
@@ -121,6 +162,12 @@ fn require_role(env: &Env, caller: &Address, min_role: Role, op: &str) {
 
 /// SHA-256 over `op || caller-XDR || id || timestamp || outcome || code`,
 /// binding each audit-trail event to the exact mutation attempt.
+///
+/// Pure and deterministic for a given ledger timestamp: identical inputs
+/// in the same ledger produce the identical digest, and changing any
+/// field (including `code`) changes it. It performs no authorization and
+/// no storage access; it is an integrity binding, not a signature —
+/// authenticity comes from the contract emitting the event.
 fn audit_digest(
     env: &Env,
     op: &Symbol,
@@ -140,6 +187,14 @@ fn audit_digest(
 }
 
 /// Emit a tamper-evident finops audit-trail event.
+///
+/// Publishes `(AUDIT_TOPIC, op, outcome)` with payload
+/// `(caller, id, ledger timestamp, audit_digest(...))`. `op` and
+/// `outcome` must be valid short symbols (use `AUDIT_OUTCOME_OK` /
+/// `AUDIT_OUTCOME_DENIED` for `outcome`); `code` is `0` on success or the
+/// numeric error code on denial. Invariant: every gated mutation attempt,
+/// allowed or denied, emits exactly one such event, so off-chain auditors
+/// can replay the trail and detect post-hoc edits via the digest.
 fn emit_audit(env: &Env, op: &str, caller: &Address, id: &BytesN<32>, outcome: &str, code: u32) {
     let op_sym = Symbol::new(env, op);
     let outcome_sym = Symbol::new(env, outcome);
@@ -156,6 +211,11 @@ fn zero_id(env: &Env) -> BytesN<32> {
 
 // ── Data Types ───────────────────────────────────────────────────────────
 
+/// A registered cost center: the unit budgets and allocations attach to.
+///
+/// `id` is caller-chosen and unique (`CostCenterAlreadyExists` on reuse);
+/// `budget` is denominated in `currency`; `active` flips to `false` on
+/// deactivation, after which the record remains readable for showback.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CostCenter {
@@ -168,6 +228,11 @@ pub struct CostCenter {
     pub active: bool,
 }
 
+/// A single cost allocation charged to a cost center for a `period`.
+///
+/// `amount` is denominated in `currency`; `submitted_by` is the
+/// authenticated submitter recorded at write time; `metadata` is
+/// length-capped by `MAX_METADATA_LEN`.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CostAllocation {
@@ -182,6 +247,10 @@ pub struct CostAllocation {
     pub metadata: Bytes,
 }
 
+/// A chargeback of `amount` to `team` for `period`, pending approval.
+///
+/// `status` is the approval state code managed by `create_chargeback` /
+/// `approve_chargeback`; only an Auditor-or-above caller may approve.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ChargebackRecord {
@@ -195,6 +264,9 @@ pub struct ChargebackRecord {
     pub cost_center_id: BytesN<32>,
 }
 
+/// A showback (informational, non-billing) cost record for `team`.
+///
+/// Unlike a chargeback it carries no approval status and never moves funds.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ShowbackRecord {
@@ -207,6 +279,10 @@ pub struct ShowbackRecord {
     pub cost_center_id: BytesN<32>,
 }
 
+/// A tracked resource whose size/cost feed rightsizing and anomaly checks.
+///
+/// `potential_savings` is derived from `current_size` vs
+/// `recommended_size`; `active` is `false` once the resource is retired.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResourceRecord {
@@ -221,6 +297,10 @@ pub struct ResourceRecord {
     pub active: bool,
 }
 
+/// A generated rightsizing recommendation for one resource.
+///
+/// `confidence` is a 0-100 score; `monthly_savings` is an estimate, not
+/// a guarantee, and applying the recommendation is an operator decision.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RightsizingRecommendation {
@@ -234,6 +314,10 @@ pub struct RightsizingRecommendation {
     pub timestamp: u64,
 }
 
+/// A detected cost anomaly for one resource.
+///
+/// `deviation_pct` is `actual_cost` relative to `expected_cost`;
+/// `resolved` flips only via `resolve_anomaly` (Auditor or above).
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CostAnomaly {
@@ -248,6 +332,10 @@ pub struct CostAnomaly {
     pub metadata: Bytes,
 }
 
+/// A spending budget for a cost center over `period`.
+///
+/// `alert_thresholds` holds at most `MAX_ALERT_THRESHOLDS` percentages,
+/// each at most `MAX_THRESHOLD_PCT`; checked by `check_budget`.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Budget {
@@ -262,6 +350,9 @@ pub struct Budget {
     pub active: bool,
 }
 
+/// An alert raised when spend crosses a budget threshold.
+///
+/// `threshold_pct` is the crossed threshold; `acknowledged` starts `false`.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BudgetAlert {
@@ -274,6 +365,10 @@ pub struct BudgetAlert {
     pub acknowledged: bool,
 }
 
+/// Aggregated dashboard snapshot across all cost centers.
+///
+/// Totals use saturating arithmetic; category/team/region vectors are
+/// bounded by the module index caps. `timestamp` is ledger time.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CostDashboard {
@@ -287,6 +382,10 @@ pub struct CostDashboard {
     pub timestamp: u64,
 }
 
+/// Aggregated cost summary for one `period`.
+///
+/// `variance_pct` compares `total_cost` to `forecasted_cost`;
+/// `top_cost_drivers` is bounded and ordered by the generator.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CostSummary {
@@ -409,6 +508,11 @@ pub struct Page<T> {
 
 // ── Storage Keys ────────────────────────────────────────────────────────
 
+/// Persistent storage keys for FinOps state.
+///
+/// Invariant: every key written is TTL-bumped via `bump_ttl`; index keys
+/// (`All*`, `CenterAllocations`) hold bounded `Vec`s of record ids and
+/// must stay consistent with the per-record keys they index.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DataKey {
