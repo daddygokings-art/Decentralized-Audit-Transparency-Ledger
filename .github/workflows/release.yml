@@ -26,7 +26,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
-          targets: wasm32v1-none
+          targets: wasm32-unknown-unknown
 
       - name: Check formatting
         run: cargo fmt --check
@@ -40,12 +40,18 @@ jobs:
       - name: Security audit
         run: cargo install cargo-audit && cargo audit --deny warnings
 
+      - name: Generate SBOM with CycloneDX
+        run: |
+          cargo install cargo-cyclonedx
+          mkdir -p sbom
+          cargo cyclonedx --output sbom/audit-ledger-sbom.json
+
       - name: Build WASM (release)
-        run: cargo build --target wasm32v1-none --release
+        run: cargo build --target wasm32-unknown-unknown --release
 
       - name: Assert WASM ≤ 128 KB
         run: |
-          WASM=target/wasm32v1-none/release/audit_ledger.wasm
+          WASM=target/wasm32-unknown-unknown/release/audit_ledger.wasm
           SIZE=$(stat --format=%s "$WASM")
           echo "WASM size: $SIZE bytes"
           if [ "$SIZE" -gt $((128 * 1024)) ]; then
@@ -55,7 +61,7 @@ jobs:
       - name: Compute WASM checksums
         run: |
           sha256sum \
-            target/wasm32v1-none/release/audit_ledger.wasm \
+            target/wasm32-unknown-unknown/release/audit_ledger.wasm \
             > wasm-checksums.txt
           cat wasm-checksums.txt
 
@@ -64,8 +70,15 @@ jobs:
         with:
           name: wasm-release
           path: |
-            target/wasm32v1-none/release/audit_ledger.wasm
+            target/wasm32-unknown-unknown/release/audit_ledger.wasm
             wasm-checksums.txt
+          retention-days: 30
+
+      - name: Upload SBOM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-audit-ledger
+          path: sbom/audit-ledger-sbom.json
           retention-days: 30
 
   # ── 2. Generate changelog ──────────────────────────────────────────────────
@@ -85,7 +98,7 @@ jobs:
 
       - name: Generate release notes with git-cliff
         id: cliff
-        uses: orhun/git-cliff-action@v3
+        uses: orhun/git-cliff-action@v4
         with:
           config: cliff.toml
           args: --latest --strip all
@@ -136,7 +149,7 @@ jobs:
           fi
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.ref_name }}
           name: "${{ github.ref_name }}"
@@ -168,7 +181,7 @@ jobs:
           ref: main
 
       - name: Install git-cliff
-        uses: orhun/git-cliff-action@v3
+        uses: orhun/git-cliff-action@v4
         with:
           config: cliff.toml
           args: --latest --prepend CHANGELOG.md

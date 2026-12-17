@@ -108,6 +108,9 @@ keystore/
 
 # Benchmark / profiling outputs
 docs/fees-benchmark.txt
+# Contract benchmark run artifacts — the baseline and dated history snapshots
+# in benchmarks/history/ ARE tracked; disposable per-run outputs are not.
+benchmarks/results/
 *.profdata
 *.profraw
 flamegraph.svg
@@ -132,3 +135,20 @@ monitoring/grafana/data/
 
 # Docker
 *.pid
+
+# Secrets rotation / vulnerability / compliance automation — generated locally,
+# published only as CI artifacts (see docs/security/, docs/compliance/)
+sbom/
+osv-scan-report.txt
+trivy-*.sarif
+trivy-*.json
+vuln-findings-seen.jsonl
+normalized-findings.json
+vuln-metrics.json
+evidence/
+compliance-reports/
+rotation-*.log
+*.jsonl
+branch_structure.json
+temp_auto_push.bat
+temp_interactive_push.bat
