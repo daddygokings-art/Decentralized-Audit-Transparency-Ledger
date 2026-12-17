@@ -179,6 +179,28 @@ pub enum IncidentStorageKey {
     GlobalCircuitBreaker,
 }
 
+
+// ── Storage TTL & rent optimization ──────────────────────────────────────
+
+/// Refresh a persistent entry's TTL when its remaining lifetime falls below
+/// this many ledgers (~14 hours at ~5s/ledger). Aligned with the threshold
+/// used by `anti_corruption.rs` and Stellar archival parameters: writes are
+/// the only bump points, read-only queries never pay the extension fee.
+pub const TTL_BUMP_THRESHOLD_LEDGERS: u32 = 10_000;
+/// Ledger lifetime persistent entries are extended to on each write (~5.8
+/// days at ~5s/ledger), well inside the network maximum entry TTL.
+pub const TTL_EXTEND_LEDGERS: u32 = 100_000;
+
+/// Bump the TTL of a mutated persistent key so incident records, timeline
+/// entries, schedules, and policies are not archived during low-activity
+/// windows.
+fn touch_persistent(env: &Env, key: &IncidentStorageKey) {
+    env.storage()
+        .persistent()
+        .extend_ttl(key, TTL_BUMP_THRESHOLD_LEDGERS, TTL_EXTEND_LEDGERS);
+}
+
+
 // ── Incident Management Functions ────────────────────────────────────────
 
 pub struct IncidentManagement;
@@ -220,6 +242,8 @@ impl IncidentManagement {
 
         env.storage().persistent().set(&key, &record);
 
+        touch_persistent(env, &key);
+
         // Record initial timeline entry
         let timeline_entry = TimelineEntry {
             entry_index: 0,
@@ -231,6 +255,7 @@ impl IncidentManagement {
         };
         let t_key = IncidentStorageKey::Timeline(incident_id, 0);
         env.storage().persistent().set(&t_key, &timeline_entry);
+        touch_persistent(env, &t_key);
 
         let count: u32 = env
             .storage()
@@ -240,6 +265,7 @@ impl IncidentManagement {
         env.storage()
             .persistent()
             .set(&IncidentStorageKey::ActiveIncidentCount, &(count + 1));
+            touch_persistent(env, &IncidentStorageKey::ActiveIncidentCount);
 
         record
     }
@@ -272,6 +298,7 @@ impl IncidentManagement {
         let entry_idx = incident.timeline_count;
         incident.timeline_count += 1;
         env.storage().persistent().set(&key, &incident);
+        touch_persistent(env, &key);
 
         let timeline_entry = TimelineEntry {
             entry_index: entry_idx,
@@ -283,6 +310,7 @@ impl IncidentManagement {
         };
         let t_key = IncidentStorageKey::Timeline(incident_id, entry_idx);
         env.storage().persistent().set(&t_key, &timeline_entry);
+        touch_persistent(env, &t_key);
 
         incident
     }
@@ -312,6 +340,7 @@ impl IncidentManagement {
         }
         incident.timeline_count += 1;
         env.storage().persistent().set(&key, &incident);
+        touch_persistent(env, &key);
 
         let timeline_entry = TimelineEntry {
             entry_index: entry_idx,
@@ -323,6 +352,7 @@ impl IncidentManagement {
         };
         let t_key = IncidentStorageKey::Timeline(incident_id, entry_idx);
         env.storage().persistent().set(&t_key, &timeline_entry);
+        touch_persistent(env, &t_key);
 
         timeline_entry
     }
@@ -356,10 +386,12 @@ impl IncidentManagement {
         let entry_idx = incident.timeline_count;
         incident.timeline_count += 1;
         env.storage().persistent().set(&key, &incident);
+        touch_persistent(env, &key);
 
         env.storage()
             .persistent()
             .set(&IncidentStorageKey::GlobalCircuitBreaker, &trip);
+            touch_persistent(env, &IncidentStorageKey::GlobalCircuitBreaker);
 
         let entry_type = if trip {
             TimelineEntryType::CircuitBreakerTripped
@@ -377,6 +409,7 @@ impl IncidentManagement {
         };
         let t_key = IncidentStorageKey::Timeline(incident_id, entry_idx);
         env.storage().persistent().set(&t_key, &timeline_entry);
+        touch_persistent(env, &t_key);
     }
 
     /// Resolve an incident
@@ -407,11 +440,13 @@ impl IncidentManagement {
             env.storage()
                 .persistent()
                 .set(&IncidentStorageKey::GlobalCircuitBreaker, &false);
+                touch_persistent(env, &IncidentStorageKey::GlobalCircuitBreaker);
         }
 
         let entry_idx = incident.timeline_count;
         incident.timeline_count += 1;
         env.storage().persistent().set(&key, &incident);
+        touch_persistent(env, &key);
 
         let timeline_entry = TimelineEntry {
             entry_index: entry_idx,
@@ -423,6 +458,7 @@ impl IncidentManagement {
         };
         let t_key = IncidentStorageKey::Timeline(incident_id, entry_idx);
         env.storage().persistent().set(&t_key, &timeline_entry);
+        touch_persistent(env, &t_key);
 
         let count: u32 = env
             .storage()
@@ -433,6 +469,7 @@ impl IncidentManagement {
             env.storage()
                 .persistent()
                 .set(&IncidentStorageKey::ActiveIncidentCount, &(count - 1));
+                touch_persistent(env, &IncidentStorageKey::ActiveIncidentCount);
         }
 
         incident
@@ -447,6 +484,7 @@ impl IncidentManagement {
         admin.require_auth();
         let key = IncidentStorageKey::OnCall(schedule.team_id.clone());
         env.storage().persistent().set(&key, &schedule);
+        touch_persistent(env, &key);
     }
 
     /// Configure multi-tier escalation policy
@@ -458,6 +496,7 @@ impl IncidentManagement {
         admin.require_auth();
         let key = IncidentStorageKey::EscalationPolicy(policy.policy_id.clone());
         env.storage().persistent().set(&key, &policy);
+        touch_persistent(env, &key);
     }
 
     /// Register postmortem root cause analysis
@@ -482,7 +521,9 @@ impl IncidentManagement {
 
         incident.status = IncidentStatus::Closed;
         env.storage().persistent().set(&inc_key, &incident);
+        touch_persistent(env, &inc_key);
         env.storage().persistent().set(&pm_key, &postmortem);
+        touch_persistent(env, &pm_key);
     }
 
     /// Retrieve incident record
@@ -517,5 +558,43 @@ impl IncidentManagement {
     pub fn get_postmortem(env: &Env, incident_id: BytesN<32>) -> Option<PostmortemRecord> {
         let key = IncidentStorageKey::Postmortem(incident_id);
         env.storage().persistent().get(&key)
+    }
+}
+
+#[cfg(test)]
+mod ttl_tests {
+    use super::*;
+    use soroban_sdk::testutils::{Address as _, Ledger as _};
+
+    #[test]
+    fn ttl_constants_are_documented_and_ordered() {
+        assert!(TTL_BUMP_THRESHOLD_LEDGERS > 0);
+        assert!(TTL_EXTEND_LEDGERS > TTL_BUMP_THRESHOLD_LEDGERS);
+    }
+
+    #[test]
+    fn persistent_entries_live_across_ledger_advancement() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let caller = Address::generate(&env);
+        let incident_id = BytesN::from_array(&env, &[7u8; 32]);
+        IncidentManagement::trigger_incident(
+            &env,
+            caller.clone(),
+            incident_id.clone(),
+            Symbol::new(&env, "oracle"),
+            IncidentSeverity::High,
+            Bytes::from_slice(&env, b"feed stale"),
+            BytesN::from_array(&env, &[9u8; 32]),
+        );
+        // Advance past the bump threshold, then mutate: the write refreshes
+        // TTLs and the record/timeline remain readable afterwards.
+        env.ledger()
+            .with_mut(|l| l.sequence_number += TTL_BUMP_THRESHOLD_LEDGERS + 1);
+        IncidentManagement::acknowledge_incident(&env, caller, incident_id.clone(), Bytes::from_slice(&env, b"ack"));
+        let record = IncidentManagement::get_incident(&env, incident_id.clone())
+            .expect("incident must remain live");
+        assert_eq!(record.status, IncidentStatus::Acknowledged);
+        assert!(IncidentManagement::get_timeline_entry(&env, incident_id, 0).is_some());
     }
 }
