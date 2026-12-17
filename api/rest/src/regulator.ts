@@ -10,7 +10,7 @@
  */
 
 import express, { Request, Response, NextFunction } from "express";
-import { v4 as uuidv4 } from "uuid";
+import { randomUUID } from "crypto";
 
 /**
  * Regulator authentication context
@@ -256,7 +256,7 @@ export function createRegulatorRoutes(): express.Router {
       const dsaReq = req.body as DSARequest;
 
       const dsa = {
-        id: uuidv4(),
+        id: randomUUID(),
         dataProvider: dsaReq.dataProvider,
         regulatorAddress: dsaReq.regulatorAddress,
         standards: dsaReq.standards,
@@ -288,7 +288,7 @@ export function createRegulatorRoutes(): express.Router {
 
       const dsas = [
         {
-          id: uuidv4(),
+          id: randomUUID(),
           dataProvider: "GBBBBBBB...",
           regulatorAddress: "GAAAAAA...",
           standards: ["ISA3000", "SOC2"],
@@ -350,7 +350,7 @@ export function createRegulatorRoutes(): express.Router {
       const reportReq = req.body as ComplianceReportRequest;
 
       const report = {
-        id: uuidv4(),
+        id: randomUUID(),
         standard: reportReq.standard,
         auditSubject: reportReq.auditSubject,
         issuer: context.regulatorId,
@@ -382,7 +382,7 @@ export function createRegulatorRoutes(): express.Router {
 
       const reports = [
         {
-          id: uuidv4(),
+          id: randomUUID(),
           standard,
           auditSubject: "COMPANY_NAME",
           issuer: context.regulatorId,
@@ -476,7 +476,7 @@ export function createRegulatorRoutes(): express.Router {
 
       const requests = [
         {
-          id: uuidv4(),
+          id: randomUUID(),
           requester: context.regulatorId,
           dataOwner: "COMPANY_ADDRESS",
           standard: "ISA3000",
