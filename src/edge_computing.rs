@@ -87,6 +87,37 @@ const EDGE_BATCH_KEY: Symbol = symbol_short!("EDG_BAT");
 const EDGE_POLICY_KEY: Symbol = symbol_short!("EDG_POL");
 const EDGE_NODES_LIST: Symbol = symbol_short!("EDG_LIST");
 
+// ── Storage TTL policy ───────────────────────────────────────────────────────
+
+/// Refresh a persistent/instance entry when its remaining TTL falls below
+/// this many ledgers. Aligned with the TTL policy used by
+/// `anti_corruption.rs` and `rwa_oracle.rs`.
+pub const TTL_BUMP_THRESHOLD_LEDGERS: u32 = 10_000;
+
+/// Ledger count a refreshed entry's TTL is extended to. `extend_ttl` only
+/// pays rent when the remaining TTL is at or below
+/// [`TTL_BUMP_THRESHOLD_LEDGERS`], so calling it on every state write is
+/// cheap while keeping active records live across low-activity windows.
+/// Read-only queries deliberately do not bump TTLs.
+pub const TTL_EXTEND_LEDGERS: u32 = 100_000;
+
+/// Bump the TTL of a mutated persistent key.
+fn touch_persistent<K>(env: &Env, key: &K)
+where
+    K: soroban_sdk::IntoVal<Env, soroban_sdk::Val>,
+{
+    env.storage()
+        .persistent()
+        .extend_ttl(key, TTL_BUMP_THRESHOLD_LEDGERS, TTL_EXTEND_LEDGERS);
+}
+
+/// Bump the TTL of the contract instance entry.
+fn touch_instance(env: &Env) {
+    env.storage()
+        .instance()
+        .extend_ttl(TTL_BUMP_THRESHOLD_LEDGERS, TTL_EXTEND_LEDGERS);
+}
+
 /// Registers a new edge computing node
 pub fn register_edge_node(
     env: &Env,
@@ -110,7 +141,9 @@ pub fn register_edge_node(
         total_cache_hits: 0,
     };
 
-    env.storage().persistent().set(&(EDGE_NODE_KEY, node_id.clone()), &record);
+    let node_key = (EDGE_NODE_KEY, node_id.clone());
+    env.storage().persistent().set(&node_key, &record);
+    touch_persistent(env, &node_key);
 
     let mut nodes: Vec<Symbol> = env
         .storage()
@@ -128,8 +161,10 @@ pub fn register_edge_node(
     if !found {
         nodes.push_back(node_id);
         env.storage().persistent().set(&EDGE_NODES_LIST, &nodes);
+        touch_persistent(env, &EDGE_NODES_LIST);
     }
 
+    touch_instance(env);
     record
 }
 
@@ -150,6 +185,8 @@ pub fn heartbeat_edge_node(
     record.status = status;
 
     env.storage().persistent().set(&key, &record);
+    touch_persistent(env, &key);
+    touch_instance(env);
     Some(record)
 }
 
@@ -173,9 +210,10 @@ pub fn record_cache_attestation(
         expires_at: now.saturating_add(ttl_seconds as u64),
     };
 
-    env.storage()
-        .persistent()
-        .set(&(EDGE_ATTEST_KEY, cache_key_hash), &attestation);
+    let key = (EDGE_ATTEST_KEY, cache_key_hash);
+    env.storage().persistent().set(&key, &attestation);
+    touch_persistent(env, &key);
+    touch_instance(env);
 
     attestation
 }
@@ -200,7 +238,10 @@ pub fn record_edge_batch(
         verified: true,
     };
 
-    env.storage().persistent().set(&(EDGE_BATCH_KEY, batch_id), &record);
+    let key = (EDGE_BATCH_KEY, batch_id);
+    env.storage().persistent().set(&key, &record);
+    touch_persistent(env, &key);
+    touch_instance(env);
     record
 }
 
@@ -221,7 +262,10 @@ pub fn set_edge_cache_policy(
         is_cacheable,
     };
 
-    env.storage().persistent().set(&(EDGE_POLICY_KEY, event_type), &policy);
+    let key = (EDGE_POLICY_KEY, event_type);
+    env.storage().persistent().set(&key, &policy);
+    touch_persistent(env, &key);
+    touch_instance(env);
     policy
 }
 
@@ -243,4 +287,59 @@ pub fn get_edge_batch(env: &Env, batch_id: BytesN<32>) -> Option<EdgeBatchIngest
 /// Retrieves the cache policy for an event type
 pub fn get_edge_cache_policy(env: &Env, event_type: Symbol) -> Option<EdgeCachePolicy> {
     env.storage().persistent().get(&(EDGE_POLICY_KEY, event_type))
+}
+
+#[cfg(test)]
+mod ttl_tests {
+    use super::*;
+    use soroban_sdk::{contract, contractimpl, testutils::Ledger as _};
+
+    #[contract]
+    struct TtlHarness;
+
+    #[contractimpl]
+    impl TtlHarness {}
+
+    #[test]
+    fn writes_keep_edge_records_live_across_ledger_advancement() {
+        let env = Env::default();
+        let contract_id = env.register(TtlHarness, ());
+        let node_id = Symbol::new(&env, "node1");
+        let node_key = (EDGE_NODE_KEY, node_id.clone());
+
+        env.as_contract(&contract_id, || {
+            register_edge_node(
+                &env,
+                node_id.clone(),
+                EdgePlatform::CloudflareWorkers,
+                Bytes::new(&env),
+                Symbol::new(&env, "iad"),
+                BytesN::from_array(&env, &[1u8; 32]),
+            );
+            assert_eq!(
+                env.storage().persistent().get_ttl(&node_key),
+                TTL_EXTEND_LEDGERS
+            );
+            assert_eq!(
+                env.storage().persistent().get_ttl(&EDGE_NODES_LIST),
+                TTL_EXTEND_LEDGERS
+            );
+        });
+
+        // Age the ledger until the records fall below the bump threshold.
+        let aged = TTL_EXTEND_LEDGERS - TTL_BUMP_THRESHOLD_LEDGERS + 10;
+        env.ledger().with_mut(|l| l.sequence_number += aged);
+        env.as_contract(&contract_id, || {
+            assert!(
+                env.storage().persistent().get_ttl(&node_key) < TTL_BUMP_THRESHOLD_LEDGERS
+            );
+            // A state-writing entrypoint refreshes the mutated record.
+            heartbeat_edge_node(&env, node_id.clone(), 1, 1, EdgeNodeStatus::Active);
+            assert_eq!(
+                env.storage().persistent().get_ttl(&node_key),
+                TTL_EXTEND_LEDGERS
+            );
+            assert!(get_edge_node(&env, node_id).is_some());
+        });
+    }
 }

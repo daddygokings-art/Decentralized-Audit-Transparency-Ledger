@@ -171,6 +171,34 @@ pub struct KillSwitchResetEvent {
     pub timestamp: u64,
 }
 
+// ── Storage TTL policy ───────────────────────────────────────────────────────
+
+/// Refresh a persistent/instance entry when its remaining TTL falls below
+/// this many ledgers. Aligned with the TTL policy used by
+/// `anti_corruption.rs` and `rwa_oracle.rs`.
+pub const TTL_BUMP_THRESHOLD_LEDGERS: u32 = 10_000;
+
+/// Ledger count a refreshed entry's TTL is extended to. `extend_ttl` only
+/// pays rent when the remaining TTL is at or below
+/// [`TTL_BUMP_THRESHOLD_LEDGERS`], so calling it on every state write is
+/// cheap while keeping active records live across low-activity windows.
+/// Read-only queries deliberately do not bump TTLs.
+pub const TTL_EXTEND_LEDGERS: u32 = 100_000;
+
+/// Bump the TTL of a mutated persistent key.
+fn touch_persistent(env: &Env, key: &FlagDataKey) {
+    env.storage()
+        .persistent()
+        .extend_ttl(key, TTL_BUMP_THRESHOLD_LEDGERS, TTL_EXTEND_LEDGERS);
+}
+
+/// Bump the TTL of the contract instance entry.
+fn touch_instance(env: &Env) {
+    env.storage()
+        .instance()
+        .extend_ttl(TTL_BUMP_THRESHOLD_LEDGERS, TTL_EXTEND_LEDGERS);
+}
+
 pub struct FeatureFlagManager;
 
 impl FeatureFlagManager {
@@ -216,7 +244,9 @@ impl FeatureFlagManager {
         };
 
         env.storage().persistent().set(&data_key, &record);
+        touch_persistent(env, &data_key);
         Self::append_to_flag_list(env, key.clone());
+        touch_instance(env);
 
         env.events().publish(
             (Symbol::new(env, "flag_created"), key.clone()),
@@ -385,6 +415,8 @@ impl FeatureFlagManager {
         }
 
         env.storage().persistent().set(&data_key, &record);
+        touch_persistent(env, &data_key);
+        touch_instance(env);
 
         env.events().publish(
             (Symbol::new(env, "canary_advanced"), key.clone()),
@@ -430,6 +462,8 @@ impl FeatureFlagManager {
         record.updated_by = caller.clone();
 
         env.storage().persistent().set(&data_key, &record);
+        touch_persistent(env, &data_key);
+        touch_instance(env);
 
         env.events().publish(
             (Symbol::new(env, "kill_switch_triggered"), key.clone()),
@@ -467,6 +501,8 @@ impl FeatureFlagManager {
         record.updated_by = caller.clone();
 
         env.storage().persistent().set(&data_key, &record);
+        touch_persistent(env, &data_key);
+        touch_instance(env);
 
         env.events().publish(
             (Symbol::new(env, "kill_switch_reset"), key.clone()),
@@ -535,5 +571,56 @@ impl FeatureFlagManager {
             .unwrap_or_else(|| Vec::new(env));
         list.push_back(key);
         env.storage().persistent().set(&FlagDataKey::FlagList, &list);
+        touch_persistent(env, &FlagDataKey::FlagList);
+    }
+}
+
+#[cfg(test)]
+mod ttl_tests {
+    use super::*;
+    use soroban_sdk::{contract, contractimpl, testutils::Ledger as _};
+
+    #[contract]
+    struct TtlHarness;
+
+    #[contractimpl]
+    impl TtlHarness {}
+
+    #[test]
+    fn touch_keeps_flag_entries_live_across_ledger_advancement() {
+        let env = Env::default();
+        let contract_id = env.register(TtlHarness, ());
+
+        env.as_contract(&contract_id, || {
+            let mut list = Vec::new(&env);
+            list.push_back(String::from_str(&env, "flag_a"));
+            env.storage()
+                .persistent()
+                .set(&FlagDataKey::FlagList, &list);
+            touch_persistent(&env, &FlagDataKey::FlagList);
+            touch_instance(&env);
+            assert_eq!(
+                env.storage().persistent().get_ttl(&FlagDataKey::FlagList),
+                TTL_EXTEND_LEDGERS
+            );
+            assert_eq!(env.storage().instance().get_ttl(), TTL_EXTEND_LEDGERS);
+        });
+
+        // Age the ledger until the entry falls below the bump threshold,
+        // then refresh it the way a state-writing entrypoint does.
+        let aged = TTL_EXTEND_LEDGERS - TTL_BUMP_THRESHOLD_LEDGERS + 10;
+        env.ledger().with_mut(|l| l.sequence_number += aged);
+        env.as_contract(&contract_id, || {
+            assert!(
+                env.storage().persistent().get_ttl(&FlagDataKey::FlagList)
+                    < TTL_BUMP_THRESHOLD_LEDGERS
+            );
+            touch_persistent(&env, &FlagDataKey::FlagList);
+            assert_eq!(
+                env.storage().persistent().get_ttl(&FlagDataKey::FlagList),
+                TTL_EXTEND_LEDGERS
+            );
+            assert_eq!(FeatureFlagManager::list_flags(&env, 0, 10).len(), 1);
+        });
     }
 }
