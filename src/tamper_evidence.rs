@@ -26,6 +26,16 @@
 //! * **Second-preimage-safe Merkle proofs.** Leaves and interior nodes are
 //!   hashed under distinct prefixes (RFC 6962 style) and archive proofs are
 //!   verified by reconstructing the root, never by trusting a flag.
+//!
+//! # Integrator sequence
+//!
+//! 1. Build a `TamperEvidenceConfig` and call `validate()`; fail closed
+//!    on any error instead of verifying under unsupported settings.
+//! 2. Verify links/roots with the `TamperEvidenceHelper` functions,
+//!    which recompute hashes and publish structured outcome events.
+//! 3. For witness flows, create/sign a witness, then submit it via
+//!    `accept_signed_witness`; replay, expiry, and equivocation are
+//!    rejected with typed errors and no state change.
 
 use soroban_sdk::xdr::ToXdr;
 use soroban_sdk::{contracterror, contractevent, contracttype, Bytes, BytesN, Env, Vec};
@@ -322,6 +332,16 @@ pub struct TamperEvidenceConfig {
 
 impl TamperEvidenceConfig {
     /// Validate the configuration, failing closed on unsupported settings.
+    ///
+    /// Preconditions/invariants: `immutability_threshold` must be non-zero
+    /// (a zero threshold would mark every chain immutable) and
+    /// `hash_algorithm` must equal `HASH_ALGORITHM_SHA256`, the only
+    /// supported algorithm. Returns `Ok(())` only when both hold;
+    /// otherwise `Err(InvalidThreshold)` or
+    /// `Err(UnsupportedHashAlgorithm)` respectively, checked in that
+    /// order. Pure: reads no storage, needs no authorization, and mutates
+    /// nothing, so integrators should call it before trusting a config
+    /// read from storage or supplied by a caller.
     pub fn validate(&self) -> Result<(), TamperEvidenceError> {
         if self.immutability_threshold == 0 {
             return Err(TamperEvidenceError::InvalidThreshold);
@@ -341,6 +361,8 @@ struct Tally {
 }
 
 impl Tally {
+    /// Create an empty tally: zero mismatches, nothing reported yet.
+    /// Invariant: `reported <= mismatches` holds after every `flag`.
     fn new() -> Self {
         Self {
             mismatches: 0,
@@ -349,6 +371,12 @@ impl Tally {
         }
     }
 
+    /// Record one compromised link at `index`.
+    ///
+    /// `mismatches` always increments; `index` is retained only while fewer
+    /// than `MAX_REPORTED_COMPROMISED` indices have been reported, so the
+    /// reported list is a bounded prefix and truncation is detectable via
+    /// `mismatches` exceeding the reported count in `finish`.
     fn flag(&mut self, index: u32) {
         self.mismatches += 1;
         if self.reported < MAX_REPORTED_COMPROMISED {
@@ -358,6 +386,15 @@ impl Tally {
     }
 
     /// Build the result with a single host `Vec` allocation and publish events.
+    ///
+    /// Consumes the tally. `events_verified` is the number of links the
+    /// caller actually checked; the result is `valid` iff no link was
+    /// flagged. Always publishes `ChainVerifiedEvent`, and additionally
+    /// `TamperDetectedEvent` (first compromised index) when invalid —
+    /// safe because an invalid tally has at least one reported index.
+    /// `compromised_indices` is the bounded reported prefix and
+    /// `indices_truncated` is set when more mismatches occurred than were
+    /// retained. Sequence: `Tally::new`, `flag` each bad link, `finish`.
     fn finish(self, env: &Env, events_verified: u32) -> ChainVerification {
         let mismatches = self.mismatches;
         let integrity_score = TamperEvidenceHelper::calculate_integrity_score(events_verified, mismatches);
