@@ -93,10 +93,16 @@ pub enum OracleStatus {
 }
 
 impl OracleStatus {
+    /// Returns `true` only for `Active`. `Suspended` and `Revoked`
+    /// oracles must not have their price feeds accepted; callers enforce
+    /// that gate before recording a submission.
     pub fn is_active(&self) -> bool {
         matches!(self, OracleStatus::Active)
     }
 
+    /// Stable lowercase label (`"active"`, `"suspended"`, `"revoked"`)
+    /// for display/logging. Not a storage format; use the enum
+    /// discriminant for persistence. Pure and infallible.
     pub fn as_str(&self) -> &'static str {
         match self {
             OracleStatus::Active => "active",
@@ -130,6 +136,9 @@ pub enum AssetClass {
 }
 
 impl AssetClass {
+    /// On-chain symbol naming this asset class (e.g. `RealEstate`,
+    /// `PrivCredit`). `env` is used only to build the symbol. The strings
+    /// are stable API for integrators keying assets by class.
     pub fn as_symbol(&self, env: &Env) -> Symbol {
         match self {
             AssetClass::RealEstate => Symbol::new(env, "RealEstate"),
@@ -143,6 +152,9 @@ impl AssetClass {
         }
     }
 
+    /// Human-readable asset-class name (e.g. `"Real Estate"`).
+    /// Display only; use [`AssetClass::as_symbol`] for on-chain keys.
+    /// Pure and infallible.
     pub fn name(&self) -> &'static str {
         match self {
             AssetClass::RealEstate => "Real Estate",
@@ -281,6 +293,9 @@ impl OracleRecord {
         }
     }
 
+    /// Returns `true` when the stored status code equals
+    /// `OracleStatus::Active`. Unknown/non-active codes return `false`,
+    /// so corrupt or revoked records fail closed for feed acceptance.
     pub fn is_active(&self) -> bool {
         self.status == OracleStatus::Active as u32
     }
