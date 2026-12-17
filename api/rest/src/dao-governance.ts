@@ -3,6 +3,14 @@
 
 import express, { Request, Response, Router } from 'express';
 
+declare global {
+  namespace Express {
+    interface Request {
+      user?: { address: string };
+    }
+  }
+}
+
 // ============================================================================
 // Types
 // ============================================================================
@@ -92,7 +100,7 @@ daoGovernanceRouter.post('/governance/proposals', async (req: Request, res: Resp
     const proposal: Proposal = {
       proposal_id: 1,
       proposal_type,
-      proposer: req.user.address,
+      proposer: req.user!.address,
       title,
       description,
       status: 'Active',
@@ -178,7 +186,7 @@ daoGovernanceRouter.post(
     try {
       const { proposal_id } = req.params;
       const { choice } = req.body; // 'for', 'against', 'abstain'
-      const voter = req.user.address;
+      const voter = req.user!.address;
 
       // TODO: Call contract vote function
 
@@ -232,7 +240,7 @@ daoGovernanceRouter.post(
 daoGovernanceRouter.post('/governance/delegation', async (req: Request, res: Response) => {
   try {
     const { delegate_to } = req.body;
-    const delegator = req.user.address;
+    const delegator = req.user!.address;
 
     // TODO: Call contract delegate function
 
@@ -258,7 +266,7 @@ daoGovernanceRouter.post(
   '/governance/delegation/revoke',
   async (req: Request, res: Response) => {
     try {
-      const user = req.user.address;
+      const user = req.user!.address;
 
       // TODO: Call contract undelegate function
 
@@ -411,7 +419,7 @@ daoGovernanceRouter.post(
       res.json({
         message: 'Allocation approved',
         allocation_id: parseInt(allocation_id),
-        signer: req.user.address,
+        signer: req.user!.address,
       });
     } catch (error) {
       console.error('Error approving allocation:', error);
@@ -455,7 +463,7 @@ daoGovernanceRouter.post(
 daoGovernanceRouter.post('/governance/disputes', async (req: Request, res: Response) => {
   try {
     const { defendant, description, evidence_uri, stake_amount } = req.body;
-    const plaintiff = req.user.address;
+    const plaintiff = req.user!.address;
 
     // TODO: Call contract file_dispute
 
@@ -518,7 +526,7 @@ daoGovernanceRouter.post(
     try {
       const { dispute_id } = req.params;
       const { outcome } = req.body;
-      const juror = req.user.address;
+      const juror = req.user!.address;
 
       // TODO: Call contract cast_juror_vote
 
