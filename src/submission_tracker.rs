@@ -61,6 +61,12 @@ pub const MAX_BACKOFF_FACTOR: u64 = 1u64 << 30; // ~34 years of seconds at base=
 
 /// Require `caller` to be an authenticated, non-suspended submitter (or
 /// higher), mapping RBAC failures onto the reporting pipeline's error domain.
+///
+/// Precondition: `caller` must already have authenticated (e.g. via
+/// `require_auth`) in the calling entry point; this helper only checks the
+/// stored RBAC role/suspension state. Every RBAC failure — missing role,
+/// insufficient rank, or suspension — maps to
+/// `ReportingError::UnauthorizedEntity` so callers cannot distinguish them.
 fn require_active_submitter(env: &Env, caller: &Address) -> Result<(), ReportingError> {
     RbacManager::require_active_submitter(env, caller)
         .map_err(|_| ReportingError::UnauthorizedEntity)
@@ -72,6 +78,14 @@ fn require_active_submitter(env: &Env, caller: &Address) -> Result<(), Reporting
 
 /// Returns `Ok(())` if transitioning from `current` to `next` is valid,
 /// or `Err(ReportingError::InvalidStatusTransition)` otherwise.
+///
+/// Allowed: Draft→Validated/Cancelled, Validated→Submitted/Cancelled,
+/// Submitted→Acknowledged/Rejected/Cancelled/Overdue,
+/// Acknowledged→Accepted/Rejected/Cancelled, Rejected→Submitted
+/// (resubmission)/Cancelled. Accepted, Cancelled, and Overdue are
+/// terminal: every transition out of them is rejected, including
+/// self-transitions. Pure check — it neither persists the new status nor
+/// authorizes the caller; entry points must do both.
 pub fn check_transition(
     current: ReportStatus,
     next: ReportStatus,
@@ -98,6 +112,12 @@ pub fn check_transition(
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// Compute a deterministic submission ID from report_id + attempt number.
+///
+/// The ID is `sha256(report_id || attempt.to_le_bytes())`, so the same
+/// `(report_id, attempt)` pair always yields the same ID and distinct
+/// attempts never collide short of a hash collision. Integrators may
+/// recompute it off-chain to look up a submission. No storage access,
+/// authorization check, or failure mode.
 pub fn compute_submission_id(env: &Env, report_id: &BytesN<32>, attempt: u32) -> BytesN<32> {
     let mut buf = report_id.to_bytes();
     buf.extend_from_array(&attempt.to_le_bytes());
@@ -105,6 +125,16 @@ pub fn compute_submission_id(env: &Env, report_id: &BytesN<32>, attempt: u32) ->
 }
 
 /// Build a new `RegulatorySubmission` for the given report and attempt number.
+///
+/// Authorization: `caller` must be an authenticated, non-suspended
+/// submitter or higher, otherwise `ReportingError::UnauthorizedEntity`.
+/// Preconditions enforced after the auth check: the report must not be
+/// `Draft` (`InvalidStatusTransition`), `config` must be enabled
+/// (`AuthorityDisabled`), `now` must not exceed the report deadline
+/// (`DeadlineExceeded`), and `attempt` must be within both the global and
+/// per-authority retry bounds (`MaxRetriesExceeded`). On success the
+/// returned submission carries the deterministic ID from
+/// [`compute_submission_id`]; persisting it is the caller's job.
 pub fn create_submission(
     env: &Env,
     caller: &Address,
@@ -234,6 +264,7 @@ pub fn compute_ack_hash(env: &Env, payload: &Bytes) -> BytesN<32> {
 /// `accepted`         — whether the authority accepted the report
 /// `rejection_reason` — human-readable rejection description (empty on accept)
 /// `error_codes`      — machine-readable error codes (empty on accept)
+/// Test wrapper: run `super::ingest_acknowledgment` in the harness frame.
 #[allow(clippy::too_many_arguments)]
 pub fn ingest_acknowledgment(
     env: &Env,
@@ -1218,6 +1249,7 @@ pub(crate) mod test_support {
     /// Fixed strkey for the harness contract (`C` + 32 × 0xAA).
     const HARNESS_STRKEY: &str = "CCVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKUD2U";
 
+    /// Test harness contract providing the storage frame for tracker tests.
     #[contract]
     pub struct TrackerHarness;
 
@@ -1254,6 +1286,7 @@ pub(crate) mod test_support {
         (env, caller)
     }
 
+    /// Test wrapper: run `super::create_submission` in the harness frame.
     pub fn create_submission(
         env: &Env,
         caller: &Address,
@@ -1265,6 +1298,7 @@ pub(crate) mod test_support {
         in_ctx(env, || super::create_submission(env, caller, report, attempt, config, now))
     }
 
+    /// Test wrapper: run `super::ingest_acknowledgment` in the harness frame.
     #[allow(clippy::too_many_arguments)]
     pub fn ingest_acknowledgment(
         env: &Env,
@@ -1292,6 +1326,7 @@ pub(crate) mod test_support {
         })
     }
 
+    /// Test wrapper: run `super::apply_acknowledgment` in the harness frame.
     pub fn apply_acknowledgment(
         env: &Env,
         caller: &Address,
@@ -1302,6 +1337,7 @@ pub(crate) mod test_support {
         in_ctx(env, || super::apply_acknowledgment(env, caller, report, ack, now))
     }
 
+    /// Test wrapper: run the overdue transition in the harness frame.
     pub fn mark_overdue(
         env: &Env,
         caller: &Address,
@@ -1311,6 +1347,7 @@ pub(crate) mod test_support {
         in_ctx(env, || super::mark_overdue(env, caller, report, now))
     }
 
+    /// Test wrapper: run the cancel transition in the harness frame.
     pub fn cancel_report(
         env: &Env,
         caller: &Address,
@@ -1320,6 +1357,7 @@ pub(crate) mod test_support {
         in_ctx(env, || super::cancel_report(env, caller, report, now))
     }
 
+    /// Test wrapper: run the submitted transition in the harness frame.
     pub fn mark_submitted(
         env: &Env,
         caller: &Address,
@@ -1329,6 +1367,7 @@ pub(crate) mod test_support {
         in_ctx(env, || super::mark_submitted(env, caller, report, now))
     }
 
+    /// Test wrapper: run the validated transition in the harness frame.
     pub fn mark_validated(
         env: &Env,
         caller: &Address,
@@ -1375,14 +1414,17 @@ pub(crate) mod test_support {
         })
     }
 
+    /// Test wrapper: load a report in the harness frame.
     pub fn load_report(env: &Env, id: &BytesN<32>) -> Option<(RegulatoryReport, u32)> {
         in_ctx(env, || super::load_report(env, id))
     }
 
+    /// Test wrapper: load a submission in the harness frame.
     pub fn get_submission(env: &Env, id: &BytesN<32>) -> Option<RegulatorySubmission> {
         in_ctx(env, || super::get_submission(env, id))
     }
 
+    /// Test helper: mark `who` suspended in harness storage.
     pub fn suspend(env: &Env, who: &Address) {
         in_ctx(env, || {
             env.storage()
@@ -1391,6 +1433,7 @@ pub(crate) mod test_support {
         });
     }
 
+    /// Test wrapper: run stalled-submission recovery in the harness frame.
     #[allow(clippy::too_many_arguments)]
     pub fn recover(
         env: &Env,
@@ -1416,6 +1459,7 @@ pub(crate) mod test_support {
         })
     }
 
+    /// Test wrapper: collect all stalled submission IDs, paging internally.
     pub fn find_stalled(env: &Env, ack_timeout: u64, now: u64) -> std::vec::Vec<BytesN<32>> {
         in_ctx(env, || {
             let mut out = std::vec::Vec::new();
@@ -1429,6 +1473,7 @@ pub(crate) mod test_support {
         })
     }
 
+    /// Test wrapper: count stored submissions in the harness frame.
     pub fn submission_count(env: &Env) -> u32 {
         in_ctx(env, || super::submission_count(env))
     }
