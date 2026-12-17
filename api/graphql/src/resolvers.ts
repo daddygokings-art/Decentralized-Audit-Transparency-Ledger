@@ -2,6 +2,7 @@ import { PubSub, withFilter } from "graphql-subscriptions";
 import { requireRole, Role } from "./auth";
 import { deliverEvent } from "../../rest/src/webhooks";
 import { DataLoader } from "./dataloader";
+import { typeDefs } from "./schema";
 import {
   assignRole,
   getCaps,
@@ -65,6 +66,9 @@ export function resetEvents() {
 }
 
 export async function publishEventLogged(event: EventRecord) {
+  if (!events.some((candidate) => candidate.id === event.id)) {
+    events.push(event);
+  }
   await pubsub.publish(EVENT_LOGGED, { eventLogged: event });
 }
 
@@ -119,6 +123,10 @@ export const resolvers = {
       representations
         .filter((representation) => representation.__typename === "Event" && typeof representation.id === "string")
         .map((representation) => events.find((event) => event.id === representation.id) ?? null),
+  },
+
+  _Entity: {
+    __resolveType: (entity: EventRecord) => (entity && typeof entity.id === "string" ? "Event" : null),
   },
 
   Event: {

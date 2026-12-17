@@ -8,8 +8,8 @@ export const typeDefs = `
   """
   directive @key(fields: _FieldSet!) repeatable on OBJECT | INTERFACE
   directive @extends on OBJECT | INTERFACE
-  directive @External on FIELD DEFINITION
-  directive `requires(fields: _FieldSet!) on FIELD_DEFINITION
+  directive @external on FIELD_DEFINITION
+  directive @requires(fields: _FieldSet!) on FIELD_DEFINITION
   directive @provides(fields: _FieldSet!) on FIELD_DEFINITION
 
   """

@@ -6,9 +6,9 @@
 /// - Marketplace listings and purchases
 /// - Stream access control
 
-import { gql } from 'graphql-tag';
+import { parse } from 'graphql';
 
-export const tokenGatingTypeDefs = gql`
+export const tokenGatingTypeDefs = parse(`
   # ========================================================================
   # Enums
   # ========================================================================
@@ -546,6 +546,6 @@ export const tokenGatingTypeDefs = gql`
   # ========================================================================
 
   scalar BigInt
-`;
+`);
 
 export default tokenGatingTypeDefs;
