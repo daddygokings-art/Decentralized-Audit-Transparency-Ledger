@@ -6,6 +6,17 @@
 //! tamper-evident audit trail events (#885), Soroban persistent-storage TTL
 //! extension and archival rent policies (#886), and cursor-based pagination
 //! with filtered batch queries (#887) into every state-mutating entrypoint.
+//!
+//! ## Integrator sequence
+//!
+//! 1. Create a passport with validated identity/material/durability/
+//!    circularity/carbon data; malformed bounded fields panic and revert.
+//! 2. Record lifecycle transitions and repair/recycling/refurbishment
+//!    events through the RBAC-gated entrypoints; each appends to the
+//!    bounded audit/history vectors.
+//! 3. Verify/attest ESPR compliance, then read via getters, paginated
+//!    queries, or exports. Reads never mutate; archival extends TTL
+//!    instead of deleting history.
 
 use crate::rbac::{RbacError, RbacManager, Role, RbacStorageKey};
 use soroban_sdk::{
@@ -283,6 +294,13 @@ pub struct PassportExport {
 }
 
 /// Validate a material's bounded fields; panics deterministically on malformed input.
+///
+/// Preconditions: `percentage_by_weight` is a whole percent (0-100) and
+/// `material_name` / `hazard_classification` are at most `MAX_BYTES_LEN`
+/// bytes. Returns normally only when all hold; otherwise panics with a
+/// stable message and the enclosing invocation reverts with no state
+/// change. Performs no authorization and no storage access — callers gate
+/// writes through RBAC before validating.
 fn validate_material(_env: &Env, material: &Material) {
     if material.percentage_by_weight > PERCENTAGE_MAX {
         panic!("material percentage exceeds 100%");
@@ -296,6 +314,11 @@ fn validate_material(_env: &Env, material: &Material) {
 }
 
 /// Validate durability bounded fields; panics deterministically on malformed input.
+///
+/// Invariants enforced: expected lifetime is non-zero; warranty and
+/// spare-parts years never exceed it; repairability score is within its
+/// documented maximum; repair information is length-capped. Any violation
+/// panics and reverts the invocation; success writes nothing.
 fn validate_durability(_env: &Env, durability: &Durability) {
     if durability.expected_lifetime_years == 0 {
         panic!("expected lifetime must be non-zero");
@@ -315,6 +338,11 @@ fn validate_durability(_env: &Env, durability: &Durability) {
 }
 
 /// Validate circularity bounded fields; panics deterministically on malformed input.
+///
+/// Invariants enforced: recycled-content percent is 0-100, end-of-life
+/// score is within its documented maximum, the recyclable-materials list
+/// is count-capped, and both instruction fields are length-capped. Any
+/// violation panics and reverts the invocation; success writes nothing.
 fn validate_circularity(_env: &Env, circularity: &Circularity) {
     if circularity.recycled_content_percent > PERCENTAGE_MAX {
         panic!("recycled content percent exceeds 100%");
@@ -334,6 +362,11 @@ fn validate_circularity(_env: &Env, circularity: &Circularity) {
 }
 
 /// Validate carbon footprint bounded fields; panics deterministically on malformed input.
+///
+/// Only the free-text `carbon_offset_program` length is bounded here;
+/// numeric footprint fields are validated by their producers. An
+/// over-long program name panics and reverts the invocation; success
+/// writes nothing and needs no authorization.
 fn validate_carbon_footprint(_env: &Env, carbon: &CarbonFootprint) {
     if carbon.carbon_offset_program.len() > MAX_BYTES_LEN {
         panic!("carbon offset program too long");
@@ -360,6 +393,12 @@ fn validate_identity(_env: &Env, identity: &ProductIdentity) {
 // Storage Keys
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// Persistent storage keys for passport state.
+///
+/// Invariant: per-passport history keys hold bounded vectors consistent
+/// with the `Passport` record; `ProductPassports` indexes passport ids by
+/// product id. Keys are TTL-extended/archived under the module rent
+/// policy, never silently deleted.
 #[contracttype]
 #[derive(Clone)]
 pub enum PassportDataKey {

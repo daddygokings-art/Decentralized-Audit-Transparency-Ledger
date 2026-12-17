@@ -28,6 +28,16 @@
 //! NotScreened → Screening → Clear
 //!                        ↘ Flagged → UnderReview → Cleared | Blocked
 //! ```
+//!
+//! ## Integrator sequence
+//!
+//! 1. Drive `VerificationStatus` only through `can_transition_to`-legal
+//!    transitions; gate trading on `is_eligible()` plus expiry, AML, and
+//!    sanctions checks (status alone is not sufficient).
+//! 2. Route `requires_review()` entities to compliance officers and
+//!    hard-stop `is_blocked()` entities.
+//! 3. Score with the bounded/checked scoring helpers, which return typed
+//!    `KycAmlError`s instead of panicking or overflowing.
 
 #![no_std]
 
@@ -65,11 +75,20 @@ pub enum VerificationStatus {
 
 impl VerificationStatus {
     /// Whether the entity is currently allowed to participate in RWA trading.
+    ///
+    /// True only for `Approved`. This is a pure status check: it does not
+    /// re-check expiry against ledger time, sanctions, or risk level, so
+    /// integrators must combine it with those checks before allowing a
+    /// trade. Never panics and needs no authorization.
     pub fn is_eligible(&self) -> bool {
         matches!(self, VerificationStatus::Approved)
     }
 
     /// Whether the entity requires active compliance review.
+    ///
+    /// True for `Pending` (initial review) and `Suspended` (investigation
+    /// review); false for every other status, including `Rejected` and
+    /// `Expired`, which require resubmission/renewal rather than review.
     pub fn requires_review(&self) -> bool {
         matches!(
             self,
@@ -78,6 +97,10 @@ impl VerificationStatus {
     }
 
     /// Whether the entity is in a terminal blocking state.
+    ///
+    /// True for `Rejected`, `Suspended`, and `Expired`. Note `Suspended`
+    /// is both blocked and review-requiring; `Unverified`/`Pending` are
+    /// not blocked, merely not yet eligible. Pure and total.
     pub fn is_blocked(&self) -> bool {
         matches!(
             self,
@@ -88,6 +111,11 @@ impl VerificationStatus {
     }
 
     /// Human-readable label.
+    ///
+    /// Returns a stable uppercase tag (`"UNVERIFIED"`, `"PENDING"`,
+    /// `"APPROVED"`, `"REJECTED"`, `"EXPIRED"`, `"SUSPENDED"`) suitable
+    /// for logs, events, and UIs. Tags are part of the observable
+    /// contract: do not rename them without a migration. Pure and total.
     pub fn label(&self) -> &'static str {
         match self {
             VerificationStatus::Unverified => "UNVERIFIED",
@@ -1147,6 +1175,13 @@ pub fn query_compliance_profiles_page(
 // Safety, RBAC, and TTL Optimization (Issues #819, #820, #821)
 // ---------------------------------------------------------------------------
 
+/// Roles recognized by KYC/AML authorization checks.
+///
+/// Ordering is by privilege for the checks in `verify_role_authorization`:
+/// `Admin` may do everything, `ComplianceOfficer` everything except
+/// admin-only actions, `Operator` operational actions, and `Auditor` is
+/// read-only. Role values are caller-asserted here; entrypoints must bind
+/// them to an authenticated address before trusting them.
 #[contracttype]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
@@ -1157,6 +1192,12 @@ pub enum KycAmlRole {
     Operator = 3,
 }
 
+/// Typed failure modes for KYC/AML scoring and authorization helpers.
+///
+/// `NegativeValueRejected` / `InvalidRiskScore` are input-validation
+/// failures, `OverflowError` is a checked-arithmetic failure, and
+/// `UnauthorizedRole` is an authorization failure. Helpers return these
+/// instead of panicking so callers decide how to surface them.
 #[contracttype]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u32)]
