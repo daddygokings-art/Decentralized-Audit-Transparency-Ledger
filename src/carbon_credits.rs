@@ -90,6 +90,10 @@ pub enum CarbonCreditEvent {
 }
 
 /// Emit a structured, tamper-evident audit event for a carbon credit mutation.
+///
+/// Internal helper: publishes `event` under the ("carbon", "credit") topic.
+/// Every state mutation emits exactly one event after storage is updated,
+/// so indexers can reconstruct history from events alone.
 fn emit_carbon_credit_event(env: &Env, event: CarbonCreditEvent) {
     env.events().publish(
         (Symbol::new(env, "carbon"), Symbol::new(env, "credit")),
@@ -98,6 +102,10 @@ fn emit_carbon_credit_event(env: &Env, event: CarbonCreditEvent) {
 }
 
 /// Sentinel identifier used for "not tokenized" / "rejected" results.
+///
+/// Returns the all-zero 32-byte id. Callers must treat it as "no credit":
+/// it is never a stored credit id and must not be passed to credit lookups
+/// expecting a real record.
 fn zero_id(env: &Env) -> BytesN<32> {
     BytesN::from_array(env, &[0u8; 32])
 }
@@ -276,8 +284,11 @@ pub struct CarbonReductionReport {
 
 /// Maximum number of items that can be returned in a single page.
 pub const MAX_PAGE_LIMIT: u32 = 100;
+/// Maximum length (bytes) of a credit serial identifier.
 pub const MAX_SERIAL_LENGTH: u32 = 128;
+/// Maximum credits tracked per registry.
 pub const MAX_REGISTRY_CREDITS: u32 = 10_000;
+/// Maximum credits retired in a single batch operation.
 pub const MAX_BATCH_RETIREMENT: u32 = 100;
 
 /// Opaque cursor for paginated queries.
@@ -337,6 +348,9 @@ pub struct CreditPage {
 // Storage Keys
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// Storage keys for all carbon-credit state. Variants are the sole
+/// addressing scheme; counters and indexes are maintained transactionally
+/// with the credits they describe.
 #[contracttype]
 #[derive(Clone)]
 pub enum CarbonCreditKey {
@@ -396,7 +410,18 @@ pub struct ReconcileProgress {
 // Core Functions
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Issue a new carbon credit
+/// Issue a new carbon credit.
+///
+/// Integrator sequence: issue, then verify (`verify_renewable_energy`),
+/// optionally tokenize/transfer, and finally retire. Preconditions:
+/// `issuer` authorizes and holds at least the Submitter role; issuers
+/// without it receive the zero sentinel id and no state changes. The id
+/// binds tonnage, issuer, ledger timestamp and the monotonic issuance
+/// counter, so repeat issuances never collide; a collision panics with
+/// [`CarbonCreditError::IdentifierCollision`] rather than overwriting.
+/// On success the credit is `Issued`, untokenized, version 1, held by the
+/// issuer, indexed for pagination, and a `CreditIssued` event is emitted.
+/// Counter overflow panics with [`CarbonCreditError::CounterOverflow`].
 pub fn issue_carbon_credit(
     env: &Env,
     issuer: Address,
