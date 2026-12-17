@@ -324,6 +324,13 @@ pub struct PauseConfig {
 }
 
 impl PauseConfig {
+    /// Configuration with nothing paused: event logging, governance, and
+    /// queries are all enabled.
+    ///
+    /// This is the normal operating state and the value integrators should
+    /// expect after initialization or a full unpause. It performs no
+    /// authorization check and cannot fail; callers that persist the result
+    /// are responsible for enforcing who may change the stored config.
     pub fn default() -> Self {
         Self {
             log_events: false,
@@ -332,6 +339,12 @@ impl PauseConfig {
         }
     }
 
+    /// Configuration with every subsystem paused (`log_events`,
+    /// `governance`, and `queries` all `true`).
+    ///
+    /// Intended for emergency stops. Pure constructor: no storage access,
+    /// no authorization check, and no failure mode. Persisting it is a
+    /// privileged operation enforced by the calling entry point.
     pub fn all_paused() -> Self {
         Self {
             log_events: true,
@@ -340,6 +353,11 @@ impl PauseConfig {
         }
     }
 
+    /// Returns `true` if at least one subsystem is paused.
+    ///
+    /// Invariant: `PauseConfig::default().is_any_paused()` is `false` and
+    /// `PauseConfig::all_paused().is_any_paused()` is `true`. Read-only;
+    /// never fails and requires no authorization.
     pub fn is_any_paused(&self) -> bool {
         self.log_events || self.governance || self.queries
     }
@@ -1241,7 +1259,13 @@ pub enum Role {
 }
 
 impl Role {
-    /// Rank used for precedence checks. Higher rank = higher privilege.
+    /// Rank used for precedence checks. Higher rank = higher privilege
+    /// (`Admin` 4 > `Auditor` 3 > `Submitter` 2 > `Viewer` 1).
+    ///
+    /// A caller satisfies a minimum-role requirement when
+    /// `caller_role.rank() >= required.rank()`. The mapping is stable API:
+    /// ranks are only compared, never persisted as authorization proof, and
+    /// this method performs no storage access or authorization check itself.
     pub fn rank(&self) -> u32 {
         match self {
             Role::Admin => 4,

@@ -217,6 +217,9 @@ pub enum InteropError {
 
 impl InteropError {
     /// Stable numeric code, identical to the on-chain contract error code.
+    ///
+    /// Codes are part of the public API contract: integrators may match on
+    /// them, and existing values must not be renumbered. Pure and infallible.
     pub fn code(&self) -> u32 {
         *self as u32
     }
@@ -391,6 +394,12 @@ pub struct PartitionRecoveryState {
 }
 
 impl PartitionRecoveryState {
+    /// Initial (non-partitioned) recovery state: `is_partitioned` false,
+    /// zero start time and nonce, and an all-zero recovery digest.
+    ///
+    /// `env` is used only to construct the zero digest. This constructor
+    /// does not read or write storage and performs no authorization check;
+    /// persisting or transitioning the state is the caller's responsibility.
     pub fn default(env: &Env) -> Self {
         Self {
             is_partitioned: false,
@@ -425,7 +434,14 @@ pub struct ExchangeRate {
 }
 
 impl ExchangeRate {
-    /// Check if rate is stale (older than 1 hour by default)
+    /// Returns `true` when the rate is older than `staleness_threshold`
+    /// seconds relative to `current_time` (both Unix seconds).
+    ///
+    /// Boundary: an age exactly equal to the threshold is *not* stale.
+    /// A `current_time` earlier than the rate timestamp saturates to age
+    /// zero (not stale) rather than underflowing. Callers must reject stale
+    /// rates before conversion/settlement; this check alone does not mutate
+    /// state or authorize the caller.
     pub fn is_stale(&self, current_time: u64, staleness_threshold: u64) -> bool {
         current_time.saturating_sub(self.timestamp) > staleness_threshold
     }
@@ -489,6 +505,9 @@ pub enum SettlementStatus {
 }
 
 impl SettlementStatus {
+    /// Short on-chain symbol for this status (e.g. `CREATED`, `COMPLETE`),
+    /// used in structured events. `env` is used only to build the symbol.
+    /// Pure and infallible; the strings are stable API for event consumers.
     pub fn as_symbol(&self, env: &Env) -> Symbol {
         match self {
             SettlementStatus::Created => Symbol::new(env, "CREATED"),
@@ -500,6 +519,9 @@ impl SettlementStatus {
         }
     }
 
+    /// Returns `true` for terminal states (`Completed`, `Failed`) from
+    /// which no further settlement transition is permitted. Integrators
+    /// must not submit attestations or retries for terminal settlements.
     pub fn is_terminal(&self) -> bool {
         matches!(self, SettlementStatus::Completed | SettlementStatus::Failed)
     }
