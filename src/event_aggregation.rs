@@ -80,6 +80,34 @@ pub enum AggregationError {
     AlreadyInitialized = 6,
 }
 
+// ── Storage TTL policy ───────────────────────────────────────────────────────
+
+/// Refresh a persistent/instance entry when its remaining TTL falls below
+/// this many ledgers. Aligned with the TTL policy used by
+/// `anti_corruption.rs` and `rwa_oracle.rs`.
+pub const TTL_BUMP_THRESHOLD_LEDGERS: u32 = 10_000;
+
+/// Ledger count a refreshed entry's TTL is extended to. `extend_ttl` only
+/// pays rent when the remaining TTL is at or below
+/// [`TTL_BUMP_THRESHOLD_LEDGERS`], so calling it on every state write is
+/// cheap while keeping active records live across low-activity windows.
+/// Read-only queries deliberately do not bump TTLs.
+pub const TTL_EXTEND_LEDGERS: u32 = 100_000;
+
+/// Bump the TTL of a mutated persistent key.
+fn touch_persistent(env: &Env, key: &AggregationStorageKey) {
+    env.storage()
+        .persistent()
+        .extend_ttl(key, TTL_BUMP_THRESHOLD_LEDGERS, TTL_EXTEND_LEDGERS);
+}
+
+/// Bump the TTL of the contract instance entry.
+fn touch_instance(env: &Env) {
+    env.storage()
+        .instance()
+        .extend_ttl(TTL_BUMP_THRESHOLD_LEDGERS, TTL_EXTEND_LEDGERS);
+}
+
 #[contract]
 pub struct EventAggregationLedger;
 
@@ -92,6 +120,7 @@ impl EventAggregationLedger {
             panic_with_error!(&env, AggregationError::AlreadyInitialized);
         }
         env.storage().instance().set(&AggregationStorageKey::Admin, &admin);
+        touch_instance(&env);
     }
 
     /// Create a new materialized aggregation view.
@@ -106,11 +135,12 @@ impl EventAggregationLedger {
         Self::validate_window(&env, &config.window_type);
 
         env.storage().persistent().set(&cfg_key, &config);
+        touch_persistent(&env, &cfg_key);
         let empty_windows: Vec<u64> = Vec::new(&env);
-        env.storage().persistent().set(
-            &AggregationStorageKey::WindowTimestamps(config.view_id),
-            &empty_windows,
-        );
+        let list_key = AggregationStorageKey::WindowTimestamps(config.view_id);
+        env.storage().persistent().set(&list_key, &empty_windows);
+        touch_persistent(&env, &list_key);
+        touch_instance(&env);
     }
 
     /// Incremental view maintenance: record an incoming event value into the materialized view.
@@ -160,6 +190,7 @@ impl EventAggregationLedger {
         data.last_updated_at = timestamp;
 
         env.storage().persistent().set(&win_key, &data);
+        touch_persistent(&env, &win_key);
 
         // Record window timestamp index if not already present
         let list_key = AggregationStorageKey::WindowTimestamps(view_id);
@@ -180,6 +211,9 @@ impl EventAggregationLedger {
             list.push_back(window_start);
             env.storage().persistent().set(&list_key, &list);
         }
+        // Keep the window index live alongside the window it points to.
+        touch_persistent(&env, &list_key);
+        touch_instance(&env);
     }
 
     /// Query aggregation data across a designated time range.
@@ -232,6 +266,7 @@ impl EventAggregationLedger {
 
         Self::validate_window(&env, &new_config.window_type);
         env.storage().persistent().set(&cfg_key, &new_config);
+        touch_persistent(&env, &cfg_key);
 
         // Update version tag across recorded windows
         let list_key = AggregationStorageKey::WindowTimestamps(view_id.clone());
@@ -241,9 +276,12 @@ impl EventAggregationLedger {
                 if let Some(mut data) = env.storage().persistent().get::<_, AggregationData>(&win_key) {
                     data.version = new_version;
                     env.storage().persistent().set(&win_key, &data);
+                    touch_persistent(&env, &win_key);
                 }
             }
+            touch_persistent(&env, &list_key);
         }
+        touch_instance(&env);
     }
 
     /// Get current view configuration.

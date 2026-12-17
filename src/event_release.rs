@@ -146,6 +146,34 @@ pub struct ReleaseDeprecatedEvent {
     pub timestamp: u64,
 }
 
+// ── Storage TTL policy ───────────────────────────────────────────────────────
+
+/// Refresh a persistent/instance entry when its remaining TTL falls below
+/// this many ledgers. Aligned with the TTL policy used by
+/// `anti_corruption.rs` and `rwa_oracle.rs`.
+pub const TTL_BUMP_THRESHOLD_LEDGERS: u32 = 10_000;
+
+/// Ledger count a refreshed entry's TTL is extended to. `extend_ttl` only
+/// pays rent when the remaining TTL is at or below
+/// [`TTL_BUMP_THRESHOLD_LEDGERS`], so calling it on every state write is
+/// cheap while keeping active records live across low-activity windows.
+/// Read-only queries deliberately do not bump TTLs.
+pub const TTL_EXTEND_LEDGERS: u32 = 100_000;
+
+/// Bump the TTL of a mutated persistent key.
+fn touch_persistent(env: &Env, key: &ReleaseDataKey) {
+    env.storage()
+        .persistent()
+        .extend_ttl(key, TTL_BUMP_THRESHOLD_LEDGERS, TTL_EXTEND_LEDGERS);
+}
+
+/// Bump the TTL of the contract instance entry.
+fn touch_instance(env: &Env) {
+    env.storage()
+        .instance()
+        .extend_ttl(TTL_BUMP_THRESHOLD_LEDGERS, TTL_EXTEND_LEDGERS);
+}
+
 pub struct EventReleaseManager;
 
 impl EventReleaseManager {
@@ -196,7 +224,9 @@ impl EventReleaseManager {
         };
 
         env.storage().persistent().set(&key, &record);
+        touch_persistent(env, &key);
         env.storage().persistent().set(&ReleaseDataKey::LatestRc, &version_str);
+        touch_persistent(env, &ReleaseDataKey::LatestRc);
 
         let rc_info = ReleaseCandidateInfo {
             rc_version: version_str.clone(),
@@ -205,9 +235,12 @@ impl EventReleaseManager {
             approved_by: caller.clone(),
             created_at: now,
         };
-        env.storage().persistent().set(&ReleaseDataKey::RcInfo(version_str.clone()), &rc_info);
+        let rc_info_key = ReleaseDataKey::RcInfo(version_str.clone());
+        env.storage().persistent().set(&rc_info_key, &rc_info);
+        touch_persistent(env, &rc_info_key);
 
         Self::append_to_release_list(env, version_str.clone());
+        touch_instance(env);
 
         env.events().publish(
             (Symbol::new(env, "release_cand_created"), version_str.clone()),
@@ -260,11 +293,18 @@ impl EventReleaseManager {
             metadata_uri: rc_record.metadata_uri.clone(),
         };
 
+        // Persist the RC's transition to Published alongside the final record.
+        env.storage().persistent().set(&rc_key, &rc_record);
+        touch_persistent(env, &rc_key);
+
         let final_key = ReleaseDataKey::Release(final_version_str.clone());
         env.storage().persistent().set(&final_key, &final_record);
+        touch_persistent(env, &final_key);
         env.storage().persistent().set(&ReleaseDataKey::LatestRelease, &final_version_str);
+        touch_persistent(env, &ReleaseDataKey::LatestRelease);
 
         Self::append_to_release_list(env, final_version_str.clone());
+        touch_instance(env);
 
         env.events().publish(
             (Symbol::new(env, "release_promoted"), final_version_str.clone()),
@@ -312,9 +352,12 @@ impl EventReleaseManager {
         };
 
         env.storage().persistent().set(&key, &record);
+        touch_persistent(env, &key);
         env.storage().persistent().set(&ReleaseDataKey::LatestRelease, &version_str);
+        touch_persistent(env, &ReleaseDataKey::LatestRelease);
 
         Self::append_to_release_list(env, version_str.clone());
+        touch_instance(env);
 
         let mut wasm_hash = BytesN::from_array(env, &[0u8; 32]);
         for asset in assets.iter() {
@@ -372,8 +415,15 @@ impl EventReleaseManager {
         from_record.deprecation_reason = reason.clone();
 
         env.storage().persistent().set(&from_key, &from_record);
+        touch_persistent(env, &from_key);
+        // The rollback target becomes the latest release again; keep it live.
+        touch_persistent(env, &target_key);
         env.storage().persistent().set(&ReleaseDataKey::LatestRelease, &target_version_str);
-        env.storage().persistent().set(&ReleaseDataKey::ActiveRollback(from_version_str.clone()), &target_version_str);
+        touch_persistent(env, &ReleaseDataKey::LatestRelease);
+        let rollback_key = ReleaseDataKey::ActiveRollback(from_version_str.clone());
+        env.storage().persistent().set(&rollback_key, &target_version_str);
+        touch_persistent(env, &rollback_key);
+        touch_instance(env);
 
         env.events().publish(
             (Symbol::new(env, "release_rolled_back"), from_version_str.clone()),
@@ -410,6 +460,8 @@ impl EventReleaseManager {
         record.deprecation_reason = reason.clone();
 
         env.storage().persistent().set(&key, &record);
+        touch_persistent(env, &key);
+        touch_instance(env);
 
         let now = env.ledger().timestamp();
         env.events().publish(
@@ -478,5 +530,62 @@ impl EventReleaseManager {
             .unwrap_or_else(|| Vec::new(env));
         list.push_back(version_str);
         env.storage().persistent().set(&ReleaseDataKey::ReleaseList, &list);
+        touch_persistent(env, &ReleaseDataKey::ReleaseList);
+    }
+}
+
+#[cfg(test)]
+mod ttl_tests {
+    use super::*;
+    use soroban_sdk::{contract, contractimpl, testutils::Ledger as _};
+
+    #[contract]
+    struct TtlHarness;
+
+    #[contractimpl]
+    impl TtlHarness {}
+
+    #[test]
+    fn touch_keeps_release_entries_live_across_ledger_advancement() {
+        let env = Env::default();
+        let contract_id = env.register(TtlHarness, ());
+
+        env.as_contract(&contract_id, || {
+            let mut list = Vec::new(&env);
+            list.push_back(String::from_str(&env, "v1.0.0"));
+            env.storage()
+                .persistent()
+                .set(&ReleaseDataKey::ReleaseList, &list);
+            touch_persistent(&env, &ReleaseDataKey::ReleaseList);
+            touch_instance(&env);
+            assert_eq!(
+                env.storage()
+                    .persistent()
+                    .get_ttl(&ReleaseDataKey::ReleaseList),
+                TTL_EXTEND_LEDGERS
+            );
+            assert_eq!(env.storage().instance().get_ttl(), TTL_EXTEND_LEDGERS);
+        });
+
+        // Age the ledger until the entry falls below the bump threshold,
+        // then refresh it the way a state-writing entrypoint does.
+        let aged = TTL_EXTEND_LEDGERS - TTL_BUMP_THRESHOLD_LEDGERS + 10;
+        env.ledger().with_mut(|l| l.sequence_number += aged);
+        env.as_contract(&contract_id, || {
+            assert!(
+                env.storage()
+                    .persistent()
+                    .get_ttl(&ReleaseDataKey::ReleaseList)
+                    < TTL_BUMP_THRESHOLD_LEDGERS
+            );
+            touch_persistent(&env, &ReleaseDataKey::ReleaseList);
+            assert_eq!(
+                env.storage()
+                    .persistent()
+                    .get_ttl(&ReleaseDataKey::ReleaseList),
+                TTL_EXTEND_LEDGERS
+            );
+            assert_eq!(EventReleaseManager::list_releases(&env, 0, 10).len(), 1);
+        });
     }
 }
