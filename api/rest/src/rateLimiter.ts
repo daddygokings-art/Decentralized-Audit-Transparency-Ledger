@@ -143,5 +143,4 @@ export function getRateLimitStatus(key?: string): RateLimitStatus[] {
 
 export function resetBuckets(): void {
   buckets.clear();
-  z = now;
 }
