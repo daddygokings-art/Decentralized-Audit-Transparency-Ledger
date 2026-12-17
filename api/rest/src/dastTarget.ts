@@ -100,8 +100,16 @@ app.get("/api/v1/events", (_req, res) => {
 
 const port = Number(process.env.PORT ?? 3000);
 
-app.listen(port, () => {
-  console.log(`DAST target listening on :${port}`);
-});
+// Only bind a port when executed directly (npx ts-node -T src/dastTarget.ts);
+// importing { app } — e.g. from unit tests — must stay side-effect free.
+if (
+  typeof require !== "undefined" &&
+  typeof module !== "undefined" &&
+  require.main === module
+) {
+  app.listen(port, () => {
+    console.log(`DAST target listening on :${port}`);
+  });
+}
 
 export { app };
