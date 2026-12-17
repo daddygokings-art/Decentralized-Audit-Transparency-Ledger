@@ -56,6 +56,9 @@ pub struct OracleDisputeChallenge {
     pub burned_stake: u128,
 }
 
+/// A registered bridge relay: identity, ECDSA public key, active flag and
+/// reputation. Invariant: only relays with `active == true` may submit
+/// attestations; deactivation also revokes the relay's Submitter role.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BridgeRelay {
@@ -221,7 +224,8 @@ pub struct RelayPage {
     pub total: u32,
 }
 
-/// Default filter (match everything).
+/// Default filter (match everything): every predicate is `None`, so all
+/// attestations match. Narrow by setting individual fields.
 impl Default for AttestationFilter {
     fn default() -> Self {
         AttestationFilter {
@@ -233,7 +237,8 @@ impl Default for AttestationFilter {
     }
 }
 
-/// Default filter (match everything).
+/// Default filter (match everything): every predicate is `None`, so all
+/// cache entries match. Narrow by setting individual fields.
 impl Default for CacheFilter {
     fn default() -> Self {
         CacheFilter {
@@ -248,6 +253,8 @@ impl Default for CacheFilter {
 // Storage Keys
 // ============================================================================
 
+/// Storage keys for all bridge state. Variants are the sole addressing
+/// scheme for bridge storage; integrators must not assume any other layout.
 #[contracttype]
 pub enum BridgeKey {
     /// Bridge owner
@@ -295,6 +302,8 @@ pub const BRIDGE_TTL_EXTEND_LEDGERS: u32 = 100_000;
 // Contract Errors
 // ============================================================================
 
+/// Typed failures for bridge operations. Discriminants are stable wire
+/// codes: callers should match on the variant, never on message text.
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[repr(u32)]
@@ -340,12 +349,25 @@ const MAX_PAGE_SCAN: u64 = 200;
 // Contract Implementation
 // ============================================================================
 
+/// Cross-chain bridge contract entry point.
+///
+/// Integrator sequence: `initialize_bridge` once (owner), then
+/// `register_relay` per relay (Admin), relays `submit_attestation`, and
+/// consumers read `get_verified_balance` once the signature threshold in
+/// [`BridgeConfig`] is met. `deactivate_relay` removes a relay from service.
 #[contract]
 pub struct CrossChainBridge;
 
 #[contractimpl]
 impl CrossChainBridge {
-    /// Initialize bridge (owner-only)
+    /// Initialize bridge (owner-only).
+    ///
+    /// Preconditions: `owner` authorizes the call and
+    /// `signature_threshold > 0`, otherwise panics with
+    /// [`BridgeError::InvalidThreshold`]. Stores config (max block age fixed
+    /// at 256), empty relay list, sequence counters starting at 1, and
+    /// initializes RBAC with `owner` as admin. Call once before any relay
+    /// or attestation operation.
     pub fn initialize_bridge(
         env: Env,
         owner: Address,
@@ -395,7 +417,14 @@ impl CrossChainBridge {
     // Relay Management
     // ========================================================================
 
-    /// Register a new bridge relay (RBAC-gated, Admin role required)
+    /// Register a new bridge relay (RBAC-gated, Admin role required).
+    ///
+    /// Preconditions: bridge initialized, owner authorizes and holds Admin,
+    /// `pubkey` is a 65-byte uncompressed ECDSA key (else
+    /// [`BridgeError::InvalidSignatureFormat`]), and `relay_address` is not
+    /// already registered (else [`BridgeError::RelayAlreadyExists`]).
+    /// On success the relay starts active with reputation 100 and is granted
+    /// the Submitter role required to submit attestations.
     pub fn register_relay(
         env: Env,
         relay_address: Address,
@@ -460,7 +489,12 @@ impl CrossChainBridge {
         emit_bridge_audit(&env, &relay_address, "register_relay", &state, AUDIT_OUTCOME_OK, 0);
     }
 
-    /// Deactivate a relay (RBAC-gated, Admin role required)
+    /// Deactivate a relay (RBAC-gated, Admin role required).
+    ///
+    /// Preconditions: owner authorizes and holds Admin; unknown relays panic
+    /// with [`BridgeError::RelayNotFound`]. Sets `active = false` and revokes
+    /// the Submitter role, so the relay can no longer submit attestations
+    /// even if later re-activated without a fresh role grant.
     pub fn deactivate_relay(env: Env, relay_address: Address) {
         let owner = Self::get_owner(&env);
         owner.require_auth();

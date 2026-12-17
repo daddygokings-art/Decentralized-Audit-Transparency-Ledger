@@ -39,7 +39,8 @@ pub enum AssetClass {
 }
 
 impl AssetClass {
-    /// Human-readable label used in filings and reports.
+    /// Human-readable label used in filings and reports. Pure and total:
+    /// every class has exactly one stable label; never panics.
     pub fn label(&self) -> &'static str {
         match self {
             AssetClass::RealEstate => "Real Estate",
@@ -52,6 +53,8 @@ impl AssetClass {
     }
 
     /// Whether fractional (sub-unit) ownership is permitted for this class.
+    /// Real estate, debt and infrastructure allow fractions; private equity,
+    /// commodities and alternative assets trade in whole units only.
     pub fn allows_fractional(&self) -> bool {
         matches!(
             self,
@@ -61,7 +64,9 @@ impl AssetClass {
         )
     }
 
-    /// Default decimal precision for token amounts.
+    /// Default decimal precision for token amounts. Integrators should use
+    /// this at token creation unless governance overrides it; changing
+    /// precision after minting would rescale existing balances.
     pub fn default_decimals(&self) -> u8 {
         match self {
             AssetClass::RealEstate | AssetClass::Debt | AssetClass::Infrastructure => 6,
@@ -103,6 +108,11 @@ pub enum TokenizationState {
 
 impl TokenizationState {
     /// Returns `true` when `to` is a valid next state from `self`.
+    ///
+    /// Integrator sequence: Proposed -> Approved -> Active, with Active and
+    /// Paused interchangeable, either may go to Retired, and Proposed may be
+    /// Rejected. Retired and Rejected are terminal; self-transitions and
+    /// every other pair return `false` and must be rejected by callers.
     pub fn can_transition_to(&self, to: TokenizationState) -> bool {
         matches!(
             (self, to),
@@ -204,6 +214,8 @@ pub enum TransferRestriction {
 }
 
 impl TransferRestriction {
+    /// Stable string label emitted in on-chain events and compliance
+    /// reports. Labels are wire values: do not rename without a migration.
     pub fn as_str(&self) -> &'static str {
         match self {
             TransferRestriction::None => "NONE",
@@ -461,6 +473,9 @@ pub enum TransferValidation {
 }
 
 impl TransferValidation {
+    /// Returns `true` only for [`TransferValidation::Allowed`]; every other
+    /// variant is a rejection reason the caller must surface, not retry
+    /// blindly.
     pub fn is_allowed(&self) -> bool {
         matches!(self, TransferValidation::Allowed)
     }
@@ -598,10 +613,16 @@ impl RwaConfig {
         }
     }
 
+    /// Returns `true` when another token may be created: strictly below
+    /// `max_tokens`. At the cap, creation must be rejected until a token
+    /// is retired or the cap is raised by governance.
     pub fn can_add_token(&self, current_count: u32) -> bool {
         current_count < self.max_tokens
     }
 
+    /// Returns `true` for a permissible mint/burn amount: non-zero and, when
+    /// `max_single_op_amount` is non-zero, no greater than that cap
+    /// (0 means uncapped). Zero amounts are always invalid.
     pub fn is_valid_op_amount(&self, amount: u128) -> bool {
         amount > 0
             && (self.max_single_op_amount == 0 || amount <= self.max_single_op_amount)

@@ -5,7 +5,9 @@ use crate::suptech_types::{SupervisionRule, ComplianceAlert, AlertStatus, Regula
 use soroban_sdk::xdr::ToXdr;
 use soroban_sdk::{contracterror, contracttype, log, Address, Bytes, BytesN, Env, Symbol, Vec};
 
+/// Event topic for successful supervision-rule audit events.
 pub const SUPTECH_RULES_AUDIT_TOPIC: &str = "suptech_rules_audit";
+/// Event topic for supervision-rule error events.
 pub const SUPTECH_RULES_ERROR_TOPIC: &str = "suptech_rules_error";
 
 /// Typed failures for supervision-rule operations.
@@ -70,6 +72,8 @@ pub const MAX_RULE_VALIDATORS: u32 = 32;
 /// Maximum proof payload length accepted by the attestation API.
 pub const MAX_RULE_PROOF_LEN: u32 = 64 * 1024;
 
+/// Typed failures for rules-engine attestation and execution. Discriminants
+/// are stable wire codes (7401-7410); match on variants, not messages.
 #[contracterror]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[repr(u32)]
@@ -86,6 +90,8 @@ pub enum RulesEngineError {
     RulesetInactive = 7410,
 }
 
+/// Validator set and quorum for rule-proof attestation rounds. Invariant:
+/// `quorum` must be reachable by `validators` (validated on configure).
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RuleValidatorConfig {
@@ -93,6 +99,8 @@ pub struct RuleValidatorConfig {
     pub quorum: u32,
 }
 
+/// A candidate proof hash and the validators who have approved it so far.
+/// Approvals only grow within a round; a validator cannot approve twice.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RuleProofCandidate {
@@ -100,6 +108,9 @@ pub struct RuleProofCandidate {
     pub approvals: Vec<Address>,
 }
 
+/// One attestation round for a ruleset version: validator set, quorum,
+/// competing candidates, and the finalized hash once quorum is reached
+/// (`None` while pending). Finalization is irreversible for the round.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RuleProofAttestationRound {
@@ -111,6 +122,9 @@ pub struct RuleProofAttestationRound {
     pub finalized_proof_hash: Option<BytesN<32>>,
 }
 
+/// Stored result of an idempotent ruleset execution, keyed by request
+/// hash. Replaying the same request returns this snapshot unchanged
+/// instead of re-executing.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RuleExecutionSnapshot {
@@ -118,6 +132,9 @@ pub struct RuleExecutionSnapshot {
     pub evaluations: Vec<RuleEvaluation>,
 }
 
+/// Outcome of an attestation call. The payload is the approval count for
+/// the candidate after the call, except `AlreadyFinalized`, which reports
+/// that the round closed earlier and nothing changed.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RuleAttestationOutcome {
@@ -127,6 +144,8 @@ pub enum RuleAttestationOutcome {
     AlreadyFinalized,
 }
 
+/// Storage keys for rules-engine state: validator config, attestation
+/// rounds by (ruleset, version), and execution snapshots by request hash.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RulesEngineStorageKey {
@@ -161,6 +180,10 @@ pub struct PageLimit {
 
 impl PageLimit {
     /// Construct a page limit, rejecting zero and clamping to the hard cap.
+    ///
+    /// Integrator sequence: build with `PageLimit::new`, pass to a query,
+    /// then follow `next_cursor` until it is `None`. Zero is an error;
+    /// values above [`MAX_PAGE_LIMIT`] clamp instead of failing.
     pub fn new(limit: u32) -> Result<Self, &'static str> {
         if limit == 0 {
             return Err("Page limit must be greater than zero");
@@ -170,7 +193,9 @@ impl PageLimit {
         })
     }
 
-    /// Effective (capped) limit.
+    /// Effective (capped) limit actually applied by queries. Always in
+    /// `1..=MAX_PAGE_LIMIT` for values built via [`PageLimit::new`]; the cap
+    /// is re-applied here so deserialized values cannot exceed it.
     pub fn effective(&self) -> u32 {
         if self.limit > MAX_PAGE_LIMIT {
             MAX_PAGE_LIMIT
@@ -198,7 +223,8 @@ pub struct RuleQueryFilter {
 }
 
 impl RuleQueryFilter {
-    /// Empty filter matching every item.
+    /// Empty filter matching every item: all predicates `None`. Narrow by
+    /// setting fields, then call [`RuleQueryFilter::validate`] before use.
     pub fn none() -> Self {
         Self {
             min_timestamp: None,
@@ -208,7 +234,11 @@ impl RuleQueryFilter {
         }
     }
 
-    /// Validate the filter, returning a typed error for invalid ranges.
+    /// Validate the filter, returning an error for invalid ranges.
+    ///
+    /// The only invalid combination is `min_timestamp > max_timestamp`
+    /// when both are set. Queries assume a validated filter; an unvalidated
+    /// inverted range simply matches nothing.
     pub fn validate(&self) -> Result<(), &'static str> {
         if let (Some(min), Some(max)) = (self.min_timestamp, self.max_timestamp) {
             if min > max {
