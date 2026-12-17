@@ -380,6 +380,27 @@ pub enum ExportControlsKey {
     DeemedExportAlert(Address),
 }
 
+
+// ── Storage TTL & rent optimization ──────────────────────────────────────
+
+/// Refresh the instance TTL when its remaining lifetime falls below this many
+/// ledgers (~14 hours at ~5s/ledger). Aligned with the threshold used by
+/// `anti_corruption.rs` and Stellar archival parameters: writes are the only
+/// bump points, read-only queries never pay the extension fee.
+pub const TTL_BUMP_THRESHOLD_LEDGERS: u32 = 10_000;
+/// Ledger lifetime the instance entry is extended to on each write (~5.8 days
+/// at ~5s/ledger), well inside the network maximum entry TTL.
+pub const TTL_EXTEND_LEDGERS: u32 = 100_000;
+
+/// Bump the contract instance TTL after a state-writing entrypoint mutates
+/// instance storage, so owner/counters/records are not archived during
+/// low-activity windows.
+fn touch_instance(env: &Env) {
+    env.storage()
+        .instance()
+        .extend_ttl(TTL_BUMP_THRESHOLD_LEDGERS, TTL_EXTEND_LEDGERS);
+}
+
 // ── Contract Implementation ──────────────────────────────────────────────
 
 #[contract]
@@ -414,6 +435,7 @@ impl ExportControls {
         env.storage()
             .instance()
             .set(&ExportControlsKey::BlockedTransactionCount, &0u32);
+        touch_instance(&env);
     }
 
     // ── Denied Party Management ──────────────────────────────────────────
@@ -464,6 +486,8 @@ impl ExportControls {
         env.storage()
             .instance()
             .set(&ExportControlsKey::DeniedPartyCount, &(count + 1));
+
+        touch_instance(&env);
 
         env.events().publish(
             (Symbol::new(&env, "denied_party_added"),),
@@ -529,6 +553,8 @@ impl ExportControls {
             env.storage()
                 .instance()
                 .set(&ExportControlsKey::BlockedTransactionCount, &(count + 1));
+
+            touch_instance(&env);
 
             env.events().publish(
                 (Symbol::new(&env, "denied_party_match"),),
@@ -610,6 +636,8 @@ impl ExportControls {
         env.storage()
             .instance()
             .set(&ExportControlsKey::LicenseCount, &(count + 1));
+
+        touch_instance(&env);
 
         env.events().publish(
             (Symbol::new(&env, "export_license_issued"),),
@@ -716,6 +744,8 @@ impl ExportControls {
             .instance()
             .set(&ExportControlsKey::CommodityCount, &(count + 1));
 
+        touch_instance(&env);
+
         env.events().publish(
             (Symbol::new(&env, "commodity_registered"),),
             (commodity_id.clone(), eccn, license_requirement),
@@ -793,6 +823,8 @@ impl ExportControls {
         env.storage()
             .instance()
             .set(&ExportControlsKey::EndUseCheckCount, &(count + 1));
+
+        touch_instance(&env);
 
         env.events().publish(
             (Symbol::new(&env, "end_use_check_performed"),),
@@ -878,6 +910,8 @@ impl ExportControls {
             .instance()
             .set(&ExportControlsKey::ReExportCount, &(count + 1));
 
+        touch_instance(&env);
+
         env.events().publish(
             (Symbol::new(&env, "re_export_recorded"),),
             (re_export_id.clone(), re_exporter, authorization_needed),
@@ -907,6 +941,8 @@ impl ExportControls {
         env.storage()
             .instance()
             .set(&ExportControlsKey::ReExportRecord(re_export_id.clone()), &re_export);
+
+        touch_instance(&env);
 
         env.events().publish(
             (Symbol::new(&env, "re_export_approved"),),
@@ -1026,6 +1062,8 @@ impl ExportControls {
             .instance()
             .set(&ExportControlsKey::ScreeningCount, &(count + 1));
 
+        touch_instance(&env);
+
         env.events().publish(
             (Symbol::new(&env, "export_screening_completed"),),
             (screening_id.clone(), exporter, result),
@@ -1061,6 +1099,8 @@ impl ExportControls {
         env.storage()
             .instance()
             .set(&ExportControlsKey::CountryGroup(country_code.clone()), &group);
+
+        touch_instance(&env);
 
         env.events().publish(
             (Symbol::new(&env, "country_group_set"),),

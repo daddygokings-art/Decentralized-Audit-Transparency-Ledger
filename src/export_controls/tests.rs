@@ -477,4 +477,43 @@ mod tests {
         assert_eq!(licenses, 1);
         assert!(screening.risk_score <= 100);
     }
+
+    // ── Storage TTL Tests ────────────────────────────────────────────────
+
+    #[test]
+    fn test_ttl_constants_are_documented_and_ordered() {
+        assert!(TTL_BUMP_THRESHOLD_LEDGERS > 0);
+        assert!(TTL_EXTEND_LEDGERS > TTL_BUMP_THRESHOLD_LEDGERS);
+    }
+
+    #[test]
+    fn test_instance_entries_live_across_ledger_advancement() {
+        use soroban_sdk::testutils::Ledger as _;
+        let env = create_test_env();
+        env.mock_all_auths();
+        let owner = sample_address(&env, 1);
+        ExportControls::initialize(env.clone(), owner.clone());
+        ExportControls::set_country_group(
+            env.clone(),
+            owner.clone(),
+            Bytes::from_slice(&env, b"GB"),
+            1,
+        );
+        // Advance well past the bump threshold; a further write refreshes the
+        // instance TTL and previously written entries remain readable.
+        env.ledger()
+            .with_mut(|l| l.sequence_number += TTL_BUMP_THRESHOLD_LEDGERS + 1);
+        ExportControls::set_country_group(
+            env.clone(),
+            owner.clone(),
+            Bytes::from_slice(&env, b"FR"),
+            1,
+        );
+        assert_eq!(
+            ExportControls::get_country_group(env.clone(), Bytes::from_slice(&env, b"GB")),
+            1
+        );
+        let (denied, _, _, _, _) = ExportControls::get_export_controls_stats(env.clone());
+        assert_eq!(denied, 0);
+    }
 }
