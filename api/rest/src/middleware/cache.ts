@@ -79,7 +79,7 @@ export function cacheMiddleware(req: Request, res: Response, next: NextFunction)
   res.setHeader("X-Cache-Status", "MISS");
 
   const originalJson = res.json.bind(res);
-  res.json = function (body: any) {
+  res.json = function (body: unknown) {
     res.setHeader("X-Cache-Status", "HIT");
     return originalJson(body);
   };
