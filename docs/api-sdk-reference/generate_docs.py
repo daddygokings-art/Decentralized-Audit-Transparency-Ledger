@@ -5,6 +5,7 @@ This is a placeholder for a full documentation generation system.
 """
 
 import os
+import sys
 import yaml
 import json
 from datetime import datetime
@@ -61,8 +62,8 @@ def main():
         generate_sdk_docs(spec, output_dir)
         print("Documentation generation completed successfully!")
         return 0
-    except Exception as e:
-        print(f"Error generating documentation: {e}")
+    except (OSError, yaml.YAMLError, ValueError, KeyError, TypeError) as e:
+        print(f"Error generating documentation ({type(e).__name__}): {e}", file=sys.stderr)
         return 1
 
 if __name__ == "__main__":
