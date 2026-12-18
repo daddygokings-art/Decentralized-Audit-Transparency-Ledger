@@ -13,8 +13,8 @@ export interface DatabaseAdapter {
   getDialect(): DatabaseDialect;
   connect(): Promise<void>;
   close(): Promise<void>;
-  query<T = any>(sql: string, params?: any[]): Promise<T[]>;
-  execute(sql: string, params?: any[]): Promise<{ affectedRows?: number; lastInsertId?: any }>;
+  query<T = unknown>(sql: string, params?: unknown[]): Promise<T[]>;
+  execute(sql: string, params?: unknown[]): Promise<{ affectedRows?: number; lastInsertId?: string | number | bigint }>;
   beginTransaction(): Promise<void>;
   commitTransaction(): Promise<void>;
   rollbackTransaction(): Promise<void>;
