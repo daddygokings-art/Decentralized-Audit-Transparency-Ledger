@@ -102,9 +102,14 @@ EOF
 )
 
 echo "Initiating replay session via API..."
-RESPONSE=$(curl -s -X POST "${API_URL}/v1/replay/start" \
+CURL_STATUS=0
+RESPONSE=$(curl -fsS --connect-timeout 10 --max-time 30 -X POST "${API_URL}/v1/replay/start" \
   -H "Content-Type: application/json" \
-  -d "$PAYLOAD" || true)
+  -d "$PAYLOAD") || CURL_STATUS=$?
+if [[ "$CURL_STATUS" -ne 0 ]]; then
+  echo "Warning: API request failed with curl exit code $CURL_STATUS; falling back to standalone simulation mode." >&2
+  RESPONSE=""
+fi
 
 if echo "$RESPONSE" | grep -q "replayId"; then
   echo "Replay session initiated successfully:"
