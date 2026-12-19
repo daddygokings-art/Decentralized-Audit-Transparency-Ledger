@@ -1,19 +1,26 @@
 import { BaseDatabaseAdapter } from './base';
 import { DatabaseDialect } from '../types';
 
+export interface MysqlClientLike {
+  connect?: () => Promise<void>;
+  end?: () => Promise<void>;
+  query?: (sql: string, params?: unknown[]) => Promise<unknown>;
+  execute?: (sql: string, params?: unknown[]) => Promise<unknown>;
+}
+
 export interface MysqlAdapterOptions {
   host?: string;
   port?: number;
   database?: string;
   user?: string;
   password?: string;
-  client?: any;
+  client?: MysqlClientLike;
 }
 
 export class MysqlAdapter extends BaseDatabaseAdapter {
-  private client: any;
+  private client?: MysqlClientLike;
   private isExternalClient = false;
-  private mockTables: Map<string, Array<Record<string, any>>> = new Map();
+  private mockTables: Map<string, Array<Record<string, unknown>>> = new Map();
   private mockSchema: Map<string, Set<string>> = new Map();
   private mockIndexes: Map<string, Set<string>> = new Map();
   private mockLocks: Set<string> = new Set();
