@@ -52,8 +52,8 @@ def main() -> int:
     except FileNotFoundError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
-    except Exception as e:
-        print(f"ERROR: Could not load baseline: {e}", file=sys.stderr)
+    except (OSError, json.JSONDecodeError, ValueError, KeyError, TypeError) as e:
+        print(f"ERROR: Could not load baseline ({type(e).__name__}): {e}", file=sys.stderr)
         return 1
 
     try:
@@ -61,8 +61,8 @@ def main() -> int:
     except FileNotFoundError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
-    except Exception as e:
-        print(f"ERROR: Could not load candidate: {e}", file=sys.stderr)
+    except (OSError, json.JSONDecodeError, ValueError, KeyError, TypeError) as e:
+        print(f"ERROR: Could not load candidate ({type(e).__name__}): {e}", file=sys.stderr)
         return 1
 
     # Run validation
