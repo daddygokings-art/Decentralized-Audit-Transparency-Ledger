@@ -1,8 +1,18 @@
 import { BusinessMetricsAggregator } from './aggregator';
 import { ExecutiveReportGenerator } from './reporting';
 
+export interface BusinessMetricsRequest {
+  path?: string;
+  url?: string;
+}
+
+export interface BusinessMetricsResponse {
+  writeHead(statusCode: number, headers?: Record<string, string>): unknown;
+  end(chunk?: string): unknown;
+}
+
 export function createBusinessMetricsApiRouter(aggregator: BusinessMetricsAggregator) {
-  return (req: any, res: any) => {
+  return (req: BusinessMetricsRequest, res: BusinessMetricsResponse) => {
     const path = req.path || req.url || '';
     const summary = aggregator.generateExecutiveSummary();
 
