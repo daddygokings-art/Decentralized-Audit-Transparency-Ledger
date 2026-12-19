@@ -11,6 +11,16 @@ use soroban_sdk::{
     Vec, panic_with_error, log,
 };
 
+/// Soroban instance storage TTL extension bounds (ledgers).
+const INSTANCE_TTL_THRESHOLD: u32 = 100_000;
+const INSTANCE_TTL_EXTEND_TO: u32 = 518_400;
+
+fn extend_instance_ttl(env: &Env) {
+    env.storage()
+        .instance()
+        .extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_EXTEND_TO);
+}
+
 // ============================================================================
 // Errors
 // ============================================================================
@@ -185,6 +195,7 @@ impl DataLakeContract {
         env.storage()
             .instance()
             .set(&DataLakeKey::SchemaByVersion(1), &initial_schema);
+        extend_instance_ttl(&env);
 
         Ok(())
     }
@@ -267,6 +278,7 @@ impl DataLakeContract {
         env.storage()
             .instance()
             .set(&DataLakeKey::LatestSnapshotId, &new_snap_id);
+        extend_instance_ttl(&env);
 
         Ok(new_seq)
     }
@@ -320,6 +332,7 @@ impl DataLakeContract {
         env.storage()
             .instance()
             .set(&DataLakeKey::ActiveSchemaVersion, &new_version);
+        extend_instance_ttl(&env);
 
         Ok(new_version)
     }
