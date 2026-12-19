@@ -588,7 +588,13 @@ async function run(): Promise<void> {
       }
     }
 
-    await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
+    await new Promise<void>((resolve) => {
+      const pollTimer = setTimeout(() => {
+        clearTimeout(pollTimer);
+        resolve();
+      }, POLL_INTERVAL_MS);
+      pollTimer.unref?.();
+    });
   }
 }
 
