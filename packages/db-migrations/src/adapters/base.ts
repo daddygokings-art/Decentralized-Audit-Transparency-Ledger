@@ -8,8 +8,8 @@ export abstract class BaseDatabaseAdapter implements DatabaseAdapter {
   abstract getDialect(): DatabaseDialect;
   abstract connect(): Promise<void>;
   abstract close(): Promise<void>;
-  abstract query<T = any>(sql: string, params?: any[]): Promise<T[]>;
-  abstract execute(sql: string, params?: any[]): Promise<{ affectedRows?: number; lastInsertId?: any }>;
+  abstract query<T = unknown>(sql: string, params?: unknown[]): Promise<T[]>;
+  abstract execute(sql: string, params?: unknown[]): Promise<{ affectedRows?: number; lastInsertId?: string | number | bigint }>;
   abstract beginTransaction(): Promise<void>;
   abstract commitTransaction(): Promise<void>;
   abstract rollbackTransaction(): Promise<void>;
