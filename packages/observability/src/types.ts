@@ -20,21 +20,21 @@ export interface SpanStatus {
 export interface SpanEvent {
   name: string;
   timestamp: number;
-  attributes?: Record<string, any>;
+  attributes?: Record<string, unknown>;
 }
 
 export interface Span {
   name: string;
   context(): SpanContext;
-  setAttribute(key: string, value: any): this;
-  setAttributes(attributes: Record<string, any>): this;
-  addEvent(name: string, attributes?: Record<string, any>): this;
+  setAttribute(key: string, value: unknown): this;
+  setAttributes(attributes: Record<string, unknown>): this;
+  addEvent(name: string, attributes?: Record<string, unknown>): this;
   recordException(error: Error | string): this;
   setStatus(status: SpanStatus): this;
   end(endTime?: number): void;
   isRecording(): boolean;
   getDurationMs(): number;
-  getAttributes(): Record<string, any>;
+  getAttributes(): Record<string, unknown>;
   getEvents(): SpanEvent[];
   getStatus(): SpanStatus;
 }

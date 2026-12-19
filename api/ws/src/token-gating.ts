@@ -16,21 +16,21 @@ import { EventEmitter } from 'events';
 
 interface WsMessage {
   type: string;
-  payload: any;
+  payload: unknown;
   timestamp: number;
 }
 
 interface SubscriptionRequest {
   action: 'subscribe' | 'unsubscribe';
   channel: string;
-  filters?: Record<string, any>;
+  filters?: Record<string, unknown>;
 }
 
 interface Subscriber {
   ws: WebSocket;
   channels: Set<string>;
   userId?: string;
-  filters: Map<string, Record<string, any>>;
+  filters: Map<string, Record<string, unknown>>;
 }
 
 enum MessageType {
