@@ -37,6 +37,26 @@ impl SchemaFormat {
     }
 }
 
+/// Checked conversion from a wide integer; the rejected value is returned on failure.
+impl TryFrom<i64> for SchemaFormat {
+    type Error = i64;
+
+    fn try_from(value: i64) -> Result<Self, Self::Error> {
+        u32::try_from(value)
+            .ok()
+            .and_then(Self::from_ordinal)
+            .ok_or(value)
+    }
+}
+
+impl TryFrom<u32> for SchemaFormat {
+    type Error = u32;
+
+    fn try_from(value: u32) -> Result<Self, Self::Error> {
+        Self::from_ordinal(value).ok_or(value)
+    }
+}
+
 #[doc = "Contract enum `SchemaCompatibility`."]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SchemaCompatibility {
@@ -68,6 +88,26 @@ impl SchemaCompatibility {
     /// Wire ordinal for this variant.
     pub fn ordinal(self) -> u32 {
         self as u32
+    }
+}
+
+/// Checked conversion from a wide integer; the rejected value is returned on failure.
+impl TryFrom<i64> for SchemaCompatibility {
+    type Error = i64;
+
+    fn try_from(value: i64) -> Result<Self, Self::Error> {
+        u32::try_from(value)
+            .ok()
+            .and_then(Self::from_ordinal)
+            .ok_or(value)
+    }
+}
+
+impl TryFrom<u32> for SchemaCompatibility {
+    type Error = u32;
+
+    fn try_from(value: u32) -> Result<Self, Self::Error> {
+        Self::from_ordinal(value).ok_or(value)
     }
 }
 
@@ -245,6 +285,26 @@ impl Role {
     }
 }
 
+/// Checked conversion from a wide integer; the rejected value is returned on failure.
+impl TryFrom<i64> for Role {
+    type Error = i64;
+
+    fn try_from(value: i64) -> Result<Self, Self::Error> {
+        u32::try_from(value)
+            .ok()
+            .and_then(Self::from_ordinal)
+            .ok_or(value)
+    }
+}
+
+impl TryFrom<u32> for Role {
+    type Error = u32;
+
+    fn try_from(value: u32) -> Result<Self, Self::Error> {
+        Self::from_ordinal(value).ok_or(value)
+    }
+}
+
 #[doc = "Contract enum `DedupPolicy`."]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DedupPolicy {
@@ -273,6 +333,26 @@ impl DedupPolicy {
     /// Wire ordinal for this variant.
     pub fn ordinal(self) -> u32 {
         self as u32
+    }
+}
+
+/// Checked conversion from a wide integer; the rejected value is returned on failure.
+impl TryFrom<i64> for DedupPolicy {
+    type Error = i64;
+
+    fn try_from(value: i64) -> Result<Self, Self::Error> {
+        u32::try_from(value)
+            .ok()
+            .and_then(Self::from_ordinal)
+            .ok_or(value)
+    }
+}
+
+impl TryFrom<u32> for DedupPolicy {
+    type Error = u32;
+
+    fn try_from(value: u32) -> Result<Self, Self::Error> {
+        Self::from_ordinal(value).ok_or(value)
     }
 }
 
