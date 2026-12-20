@@ -7,6 +7,7 @@
 import { HttpFunction, EventFunction } from "@google-cloud/functions-framework";
 import { ServerlessEventPipeline } from "../core/pipeline";
 import { ContractEvent } from "../core/types";
+import { parseContractEvent } from "./parseContractEvent";
 
 const pipeline = new ServerlessEventPipeline(
   { targetFormat: "json" },
@@ -32,7 +33,15 @@ export const processContractEventPubSub: EventFunction = async (cloudEvent: any)
   if (!base64Data) return;
 
   const jsonStr = Buffer.from(base64Data, "base64").toString();
-  const event: ContractEvent = JSON.parse(jsonStr);
+  const parsed = parseContractEvent(jsonStr);
+  if (!parsed.ok) {
+    // Acknowledge (return) rather than throw so Pub/Sub does not redeliver a poison message forever.
+    console.error(
+      `Dropping invalid Pub/Sub message ${cloudEvent.data?.message?.messageId ?? "unknown"}: ${parsed.error}`
+    );
+    return;
+  }
+  const event: ContractEvent = parsed.event;
 
   await pipeline.processEvent(event);
 };
