@@ -142,9 +142,10 @@ jobs:
               });
               app.use(express.json());
               const setPublicCacheHeaders = (res) => {
-                res.setHeader('Cache-Control', 'public, max-age=300');
-                res.removeHeader('Pragma');
-                res.removeHeader('Expires');
+                // ZAP 10049: never advertise these responses as storable/cacheable.
+                res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
+                res.setHeader('Pragma', 'no-cache');
+                res.setHeader('Expires', '0');
               };
               app.get('/', (_, res) => {
                 setPublicCacheHeaders(res);
