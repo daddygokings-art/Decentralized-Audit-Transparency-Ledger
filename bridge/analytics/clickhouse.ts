@@ -62,6 +62,7 @@ export class ClickHouseClient {
   private config: ClickHouseConfig;
   private buffer: AnalyticsEventRecord[] = [];
   private flushTimer: NodeJS.Timeout | null = null;
+  private flushGeneration = 0;
 
   constructor(config: Partial<ClickHouseConfig> = {}) {
     this.config = {
@@ -309,12 +310,15 @@ export class ClickHouseClient {
 
   private startBufferFlushTimer() {
     if (this.flushTimer) clearInterval(this.flushTimer);
+    const gen = ++this.flushGeneration;
     this.flushTimer = setInterval(() => {
+      if (gen !== this.flushGeneration) return;
       this.flushBuffer().catch(() => {});
     }, this.config.bufferFlushIntervalMs ?? 500);
   }
 
   public destroy() {
+    this.flushGeneration++;
     if (this.flushTimer) {
       clearInterval(this.flushTimer);
       this.flushTimer = null;
