@@ -7,7 +7,7 @@ describe("ChaosEngine timers", () => {
   it("dispose() clears pending latency timers", async () => {
     vi.useFakeTimers();
     const c = new ChaosEngine({ enabled: true, latencyMs: 10000 } as any);
-    const p = c.interceptRelay("a", "b", async () => 1).catch((e: Error) => e);
+    const p = c.intercept("a", "b", async () => 1).catch((e: Error) => e);
     await vi.advanceTimersByTimeAsync(0);
     expect(vi.getTimerCount()).toBe(1);
     c.dispose();
