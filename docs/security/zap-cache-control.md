@@ -21,10 +21,10 @@ Those four routes deliberately answer with `Cache-Control: public, max-age=300`:
   `api/rest/src/dastTarget.ts` for `/`, `/favicon.ico`, `/robots.txt`,
   `/sitemap.xml`).
 
-## Note to maintainers
+## Resolution
 
-`api/rest/src/cacheHeaders.ts` was intentionally not changed here (outside this
-change's scope). To clear 10049 on the real target, make `setPublicCacheHeaders`
-send `no-store, no-cache, must-revalidate` (and keep `Pragma`/`Expires`), or stop
-calling it for these four paths. Hashed assets under `/_next/static` may stay
-cacheable; ZAP does not scan them in the baseline.
+`setNoStoreHeaders` was added to `api/rest/src/cacheHeaders.ts` and
+`dastTarget.ts` now uses it for the four scanned routes (commit 53df8e5).
+`setPublicCacheHeaders` is unchanged because `server.ts` still uses it. Hashed
+assets under `/_next/static` may stay cacheable; ZAP does not scan them in the
+baseline.
