@@ -180,6 +180,8 @@ jobs:
           # (packages/security securityHeaders + cspMiddleware, exercised by
           # api/rest/src/dastTarget.ts) and are deliberately left active so a
           # regression re-opens a finding instead of passing silently.
+          # Issue #1264: 10049 stays active. The Next.js configs already send
+          # no-store; see docs/security/zap-cache-control.md for the remaining source.
           # Issue #928 extended coverage to /favicon.ico (CSP fallback +
           # public cache policy) to clear 10055 and 10049 on that route.
           cat > .zap/rules.tsv <<'EOF'
