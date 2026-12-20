@@ -7,6 +7,7 @@
 import { SQSEvent, SQSRecord, EventBridgeEvent, Context } from "aws-lambda";
 import { ServerlessEventPipeline } from "../core/pipeline";
 import { ContractEvent } from "../core/types";
+import { parseContractEvent } from "./parseContractEvent";
 
 const pipeline = new ServerlessEventPipeline(
   {
@@ -36,16 +37,24 @@ export const handler = async (event: any, _context: Context): Promise<any> => {
   // 2. SQS Batch Trigger
   if (event.Records && Array.isArray(event.Records)) {
     const results = [];
+    const batchItemFailures: { itemIdentifier: string }[] = [];
     for (const record of event.Records as SQSRecord[]) {
       try {
-        const body: ContractEvent = JSON.parse(record.body);
+        const parsed = parseContractEvent(record.body);
+        if (!parsed.ok) {
+          console.error(`Invalid SQS record ${record.messageId}: ${parsed.error}`);
+          results.push({ success: false, error: parsed.error });
+          batchItemFailures.push({ itemIdentifier: record.messageId });
+          continue;
+        }
+        const body: ContractEvent = parsed.event;
         const res = await pipeline.processEvent(body);
         results.push(res);
       } catch (err: any) {
         results.push({ success: false, error: err.message });
       }
     }
-    return { statusCode: 200, processedCount: results.length, results };
+    return { statusCode: 200, processedCount: results.length, results, batchItemFailures };
   }
 
   // 3. EventBridge Trigger
