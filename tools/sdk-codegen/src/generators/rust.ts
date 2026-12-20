@@ -212,6 +212,26 @@ function generateErrors(idl: ContractIdl): string {
   lines.push('    }');
   lines.push('}');
   lines.push('');
+  lines.push('/// Checked conversion from a wide integer; the rejected value is returned on failure.');
+  lines.push(`impl TryFrom<i64> for ContractErrorCode {`);
+  lines.push('    type Error = i64;');
+  lines.push('');
+  lines.push('    fn try_from(value: i64) -> Result<Self, Self::Error> {');
+  lines.push('        u32::try_from(value)');
+  lines.push('            .ok()');
+  lines.push('            .and_then(Self::from_code)');
+  lines.push('            .ok_or(value)');
+  lines.push('    }');
+  lines.push('}');
+  lines.push('');
+  lines.push(`impl TryFrom<u32> for ContractErrorCode {`);
+  lines.push('    type Error = u32;');
+  lines.push('');
+  lines.push('    fn try_from(value: u32) -> Result<Self, Self::Error> {');
+  lines.push('        Self::from_code(value).ok_or(value)');
+  lines.push('    }');
+  lines.push('}');
+  lines.push('');
   lines.push(footer('//', idl));
   return lines.join('\n');
 }
