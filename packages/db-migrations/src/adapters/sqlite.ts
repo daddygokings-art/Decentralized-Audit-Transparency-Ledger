@@ -177,11 +177,17 @@ export class SqliteAdapter extends BaseDatabaseAdapter {
   public async rollbackTransaction(): Promise<void> {
     if (!this.inTransaction) throw new Error('No active transaction');
     if (this.transactionSavepoint) {
-      this.tables = new Map(JSON.parse(this.transactionSavepoint.tables));
-      const schemaData = JSON.parse(this.transactionSavepoint.schema) as [string, string[]][];
-      this.schema = new Map(schemaData.map(([k, arr]) => [k, new Set(arr)]));
-      const indexData = JSON.parse(this.transactionSavepoint.indexes) as [string, string[]][];
-      this.indexes = new Map(indexData.map(([k, arr]) => [k, new Set(arr)]));
+      try {
+        this.tables = new Map(JSON.parse(this.transactionSavepoint.tables));
+        const schemaData = JSON.parse(this.transactionSavepoint.schema) as [string, string[]][];
+        this.schema = new Map(schemaData.map(([k, arr]) => [k, new Set(arr)]));
+        const indexData = JSON.parse(this.transactionSavepoint.indexes) as [string, string[]][];
+        this.indexes = new Map(indexData.map(([k, arr]) => [k, new Set(arr)]));
+      } catch (err) {
+        this.inTransaction = false;
+        this.transactionSavepoint = null;
+        throw new Error(`Failed to restore transaction savepoint: ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
     this.inTransaction = false;
     this.transactionSavepoint = null;
