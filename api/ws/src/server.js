@@ -230,13 +230,18 @@ app.get('/readyz', (req, res) => {
 app.get('/health', (req, res) => res.json({ ok: true }));
 
 // Periodic ping for connection health
-setInterval(() => {
+const pingInterval = setInterval(() => {
   wss.clients.forEach((ws) => {
     if (ws.isAlive === false) return ws.terminate();
     ws.isAlive = false;
     ws.ping();
   });
 }, 30000);
+const stopPing = () => clearInterval(pingInterval);
+wss.on('close', stopPing);
+server.on('close', stopPing);
 
 const PORT = process.env.PORT || 4000;
 server.listen(PORT, () => console.log('ws server listening', PORT));
+
+module.exports = { server, wss, pingInterval };

@@ -44,6 +44,8 @@ export class ChaosEngine {
   private config: ChaosConfig;
   private activePartitions: Set<string> = new Set();
   private injectedFaultLog: Array<{ timestamp: number; fault: ChaosFaultType; detail: string }> = [];
+  private pendingTimers: Set<NodeJS.Timeout> = new Set();
+  private disposed = false;
 
   constructor(config: Partial<ChaosConfig> = {}) {
     this.config = {
@@ -125,7 +127,8 @@ export class ChaosEngine {
         ? (Math.random() * 2 - 1) * this.config.latencyJitterMs
         : 0;
       const delay = Math.max(0, this.config.latencyMs + jitter);
-      await new Promise((resolve) => setTimeout(resolve, delay));
+      await this.trackedDelay(delay);
+      if (this.disposed) throw new Error("ChaosEngine disposed");
     }
 
     // 3. Probabilistic fault injection
@@ -162,6 +165,23 @@ export class ChaosEngine {
 /**
  * Automated recovery testing orchestrator for chaos experiments.
  */
+// Timer teardown helpers for ChaosEngine (issue #1145)
+export interface ChaosEngine {
+  trackedDelay(ms: number): Promise<void>;
+  dispose(): void;
+}
+ChaosEngine.prototype.trackedDelay = function (this: any, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const t = setTimeout(() => { this.pendingTimers.delete(t); resolve(); }, ms);
+    this.pendingTimers.add(t);
+  });
+};
+ChaosEngine.prototype.dispose = function (this: any): void {
+  this.disposed = true;
+  for (const t of this.pendingTimers) clearTimeout(t);
+  this.pendingTimers.clear();
+};
+
 export class AutomatedRecoveryTester {
   private chaos: ChaosEngine;
   private recoveryEngine: RecoveryEngine;

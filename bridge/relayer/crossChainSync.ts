@@ -106,6 +106,8 @@ export interface SyncOptions {
 
 export class CrossChainSynchronizer {
   private readonly opts: Required<SyncOptions>;
+  private retryTimers: Set<NodeJS.Timeout> = new Set();
+  private stopped = false;
 
   /** In-memory conflict registry (production: persist to DB). */
   private conflicts: ConflictRecord[] = [];
@@ -473,6 +475,13 @@ export class CrossChainSynchronizer {
     };
   }
 
+  /** Clear pending retry timers and stop further retries (issue #1146). */
+  public stop(): void {
+    this.stopped = true;
+    for (const t of this.retryTimers) clearTimeout(t);
+    this.retryTimers.clear();
+  }
+
   // ── Private: retry helper ─────────────────────────────────────────────────
 
   /**
@@ -489,7 +498,11 @@ export class CrossChainSynchronizer {
           const delayMs =
             this.opts.backoffBaseMs * Math.pow(2, attempt) +
             Math.floor(Math.random() * 100); // jitter
-          await sleep(delayMs);
+          await new Promise<void>((resolve) => {
+            const t = setTimeout(() => { this.retryTimers.delete(t); resolve(); }, delayMs);
+            this.retryTimers.add(t);
+          });
+          if (this.stopped) throw lastError;
         }
       }
     }

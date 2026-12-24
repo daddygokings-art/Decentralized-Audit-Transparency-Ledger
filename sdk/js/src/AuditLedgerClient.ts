@@ -824,15 +824,23 @@ export class AuditLedgerClient {
     };
     ws.onmessage = (m) => {
       try {
-        const data = JSON.parse(m.data as string);
-        if (data.type === 'event_logged') {
+        let data: any;
+        try {
+          data = JSON.parse(m.data as string);
+        } catch (parseErr) {
+          this.logger.warn('watchEvents: failed to parse message', {
+            error: parseErr instanceof Error ? parseErr.message : String(parseErr),
+          });
+          return;
+        }
+        if (data && data.type === 'event_logged' && data.event) {
           const event = data.event as Event;
           cb(event);
           // #231 — also publish to client-side subscription manager
           this.subscriptions.publish(event);
         }
       } catch (e) {
-        this.logger.warn('watchEvents: failed to parse message', {
+        this.logger.warn('watchEvents: failed to handle message', {
           error: e instanceof Error ? e.message : String(e),
         });
       }
