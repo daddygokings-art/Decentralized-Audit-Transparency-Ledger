@@ -40,6 +40,7 @@ export interface ReplaySession {
 }
 
 const replaySessions = new Map<string, ReplaySession>();
+const replayTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 export function createReplayRouter(): Router {
   const router = Router();
@@ -85,7 +86,8 @@ export function createReplayRouter(): Router {
     replaySessions.set(sessionId, session);
 
     // Simulate asynchronous replay progression in background
-    setTimeout(() => {
+    const timer = setTimeout(() => {
+      replayTimers.delete(sessionId);
       const current = replaySessions.get(sessionId);
       if (current) {
         current.status = "completed";
@@ -107,6 +109,7 @@ export function createReplayRouter(): Router {
         current.updatedAt = new Date().toISOString();
       }
     }, 1500);
+    replayTimers.set(sessionId, timer);
 
     return res.status(202).json({
       data: session,
@@ -169,5 +172,7 @@ export function createReplayRouter(): Router {
 }
 
 export function clearReplayState(): void {
+  for (const t of replayTimers.values()) clearTimeout(t);
+  replayTimers.clear();
   replaySessions.clear();
 }

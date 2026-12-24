@@ -30,6 +30,7 @@ export class LeaderElector extends EventEmitter {
   private currentLease: LeaseLock | null = null;
   private heartbeatTimer?: NodeJS.Timeout;
   private isRunning: boolean = false;
+  private loopGeneration: number = 0;
 
   constructor(
     public readonly nodeId: string,
@@ -53,22 +54,26 @@ export class LeaderElector extends EventEmitter {
   }
 
   public async start(): Promise<void> {
+    if (this.heartbeatTimer) clearTimeout(this.heartbeatTimer);
+    this.heartbeatTimer = undefined;
     this.isRunning = true;
-    this.runElectionLoop();
+    this.runElectionLoop(++this.loopGeneration);
   }
 
   public async stop(): Promise<void> {
     this.isRunning = false;
+    this.loopGeneration++;
     if (this.heartbeatTimer) {
       clearTimeout(this.heartbeatTimer);
+      this.heartbeatTimer = undefined;
     }
     if (this.currentRole === "LEADER") {
       await this.stepDown();
     }
   }
 
-  private async runElectionLoop(): Promise<void> {
-    if (!this.isRunning) return;
+  private async runElectionLoop(generation: number = this.loopGeneration): Promise<void> {
+    if (!this.isRunning || generation !== this.loopGeneration) return;
 
     try {
       if (this.currentRole === "LEADER") {
@@ -80,8 +85,8 @@ export class LeaderElector extends EventEmitter {
       this.emit("error", err);
     }
 
-    if (this.isRunning) {
-      this.heartbeatTimer = setTimeout(() => this.runElectionLoop(), this.renewIntervalMs);
+    if (this.isRunning && generation === this.loopGeneration) {
+      this.heartbeatTimer = setTimeout(() => this.runElectionLoop(generation), this.renewIntervalMs);
     }
   }
 

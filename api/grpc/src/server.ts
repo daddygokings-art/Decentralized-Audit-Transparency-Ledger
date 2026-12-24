@@ -98,14 +98,16 @@ function matches(state: StreamState, event: EventRecord): boolean {
   return true;
 }
 
-function startPolling(state: StreamState, emit: (event: EventRecord) => void): () => void {
+export function startPolling(state: StreamState, emit: (event: EventRecord) => void): () => void {
   let polling = false;
+  let stopped = false;
   const poll = async (): Promise<void> => {
-    if (!state.active || polling) return;
+    if (stopped || !state.active || polling) return;
     polling = true;
     try {
       const events = await fetchEvents();
       for (const event of events) {
+        if (stopped) break;
         if (event.index <= state.cursor) continue;
         state.cursor = event.index;
         if (matches(state, event)) emit(event);
@@ -116,7 +118,10 @@ function startPolling(state: StreamState, emit: (event: EventRecord) => void): (
   };
   const timer = setInterval(() => void poll(), POLL_INTERVAL_MS);
   void poll();
-  return () => clearInterval(timer);
+  return () => {
+    stopped = true;
+    clearInterval(timer);
+  };
 }
 
 function getEvent(
