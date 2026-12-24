@@ -14,7 +14,7 @@
 import express from "express";
 
 import { securityHeaders, cspMiddleware } from "@audit-ledger/security";
-import { setPublicCacheHeaders } from "./cacheHeaders";
+import { setNoStoreHeaders } from "./cacheHeaders";
 import { securityHeadersMiddleware } from "./middleware";
 
 const app = express();
@@ -64,15 +64,15 @@ app.post(
   }
 );
 
-// Minimal public favicon response so ZAP finds a cacheable 200 response.
+// Minimal favicon response; no-store so ZAP 10049 stays clear.
 app.get("/favicon.ico", (_req, res) => {
-  setPublicCacheHeaders(res);
+  setNoStoreHeaders(res);
   res.setHeader("Content-Type", "image/x-icon");
   res.status(200).end();
 });
 
 app.get(["/", "/robots.txt", "/sitemap.xml"], (req, res) => {
-  setPublicCacheHeaders(res);
+  setNoStoreHeaders(res);
   if (req.path === "/robots.txt") {
     res.type("text/plain").send("User-agent: *\nDisallow: /");
     return;
