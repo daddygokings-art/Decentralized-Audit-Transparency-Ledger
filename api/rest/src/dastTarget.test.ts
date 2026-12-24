@@ -175,3 +175,15 @@ describe("CSP report endpoint", () => {
     expect(res.status).toBe(400);
   });
 });
+
+describe("ZAP 10049 cache policy", () => {
+  it.each(["/", "/favicon.ico", "/robots.txt", "/sitemap.xml"])(
+    "sends no-store on %s",
+    async (path) => {
+      const res = await request(app).get(path);
+      expect(res.headers["cache-control"]).toContain("no-store");
+      expect(res.headers["cache-control"]).not.toContain("public");
+      expect(res.headers["pragma"]).toBe("no-cache");
+    }
+  );
+});
