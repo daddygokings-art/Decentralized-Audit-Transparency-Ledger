@@ -255,10 +255,11 @@ function jsonRpc(url: string, body: object): Promise<unknown> {
         const chunks: Buffer[] = [];
         res.on("data", (c: Buffer) => chunks.push(c));
         res.on("end", () => {
+          const text = Buffer.concat(chunks).toString();
           try {
-            resolve(JSON.parse(Buffer.concat(chunks).toString()));
+            resolve(JSON.parse(text));
           } catch (e) {
-            reject(e);
+            reject(new Error(`Invalid JSON response: ${e instanceof Error ? e.message : String(e)}`));
           }
         });
       }
