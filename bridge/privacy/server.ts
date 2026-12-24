@@ -60,7 +60,14 @@ export function startPrivacyServer(
         req.on("data", (chunk) => (body += chunk));
         req.on("end", () => {
           try {
-            const json = JSON.parse(body || "{}");
+            let json: any;
+            try {
+              json = JSON.parse(body || "{}");
+            } catch {
+              res.writeHead(400, { "Content-Type": "application/json" });
+              res.end(JSON.stringify({ error: "Invalid JSON body" }));
+              return;
+            }
             const rawVal = json.rawValue ?? 100;
             const epsilon = json.epsilon ?? 0.5;
             const mech = json.mechanism || "laplace";
