@@ -204,11 +204,12 @@ export class DruidClient {
           res.on("data", (chunk) => (data += chunk));
           res.on("end", () => {
             if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
-              try {
-                resolve(JSON.parse(data));
-              } catch (e) {
+              const parsed = safeParseDruidPayload(data);
+              if (parsed === null) {
                 resolve(data);
+                return;
               }
+              resolve(parsed);
             } else {
               reject(new Error(`Druid query failed status ${res.statusCode}: ${data}`));
             }
@@ -226,4 +227,28 @@ export class DruidClient {
       req.end();
     });
   }
+}
+
+
+export function safeParseDruidPayload(data: string): any {
+  let parsed: any;
+  try {
+    parsed = JSON.parse(data);
+  } catch (e) {
+    console.error("Malformed JSON in Druid payload", {
+      error: (e as Error)?.message,
+      preview: String(data).slice(0, 200),
+    });
+    return null;
+  }
+
+  if (parsed === null || (typeof parsed !== "object" && !Array.isArray(parsed))) {
+    console.error("Invalid Druid payload shape", {
+      type: typeof parsed,
+      preview: String(data).slice(0, 200),
+    });
+    return null;
+  }
+
+  return parsed;
 }
