@@ -520,6 +520,8 @@ v1.get("/events/stream", async (req, res) => {
     if (!closed) {
       res.status(500).end(error instanceof Error ? error.message : "event stream failed");
     }
+  } finally {
+    clearInterval(heartbeat);
   }
 });
 
