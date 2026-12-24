@@ -414,5 +414,25 @@ impl ContractErrorCode {
     }
 }
 
+/// Checked conversion from a wide integer; the rejected value is returned on failure.
+impl TryFrom<i64> for ContractErrorCode {
+    type Error = i64;
+
+    fn try_from(value: i64) -> Result<Self, Self::Error> {
+        u32::try_from(value)
+            .ok()
+            .and_then(Self::from_code)
+            .ok_or(value)
+    }
+}
+
+impl TryFrom<u32> for ContractErrorCode {
+    type Error = u32;
+
+    fn try_from(value: u32) -> Result<Self, Self::Error> {
+        Self::from_code(value).ok_or(value)
+    }
+}
+
 // contract: AuditLedger v0.1.0
 // idl: spec_version 1.0.0 (120 functions, 19 types, 75 errors, 43 events)
