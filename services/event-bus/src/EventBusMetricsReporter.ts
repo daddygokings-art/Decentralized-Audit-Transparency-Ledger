@@ -41,6 +41,24 @@ export interface MetricsReporterConfig {
 
 type Labels = Record<string, string>;
 
+export function parseLabels(labelJson: string): Labels {
+  try {
+    const parsed: unknown = JSON.parse(labelJson);
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      !Array.isArray(parsed) &&
+      Object.values(parsed).every((v) => typeof v === "string")
+    ) {
+      return parsed as Labels;
+    }
+    console.warn(`[EventBusMetricsReporter] Ignoring labels with unexpected shape: ${labelJson}`);
+  } catch (err) {
+    console.warn(`[EventBusMetricsReporter] Ignoring malformed labels JSON ${JSON.stringify(labelJson)}: ${(err as Error).message}`);
+  }
+  return {};
+}
+
 function renderLabels(labels: Labels): string {
   const pairs = Object.entries(labels)
     .map(([k, v]) => `${k}="${v.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`)
@@ -64,7 +82,7 @@ class Counter {
       `# TYPE ${this.name} counter`,
     ];
     for (const [labelJson, value] of this.values) {
-      const labels: Labels = JSON.parse(labelJson);
+      const labels = parseLabels(labelJson);
       lines.push(`${this.name}${renderLabels(labels)} ${value}`);
     }
     return lines.join("\n");

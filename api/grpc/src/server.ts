@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import * as grpc from "@grpc/grpc-js";
 import * as protoLoader from "@grpc/proto-loader";
+import { fetchWithTimeout } from "./fetchWithTimeout";
 
 type EventRecord = {
   index: number;
@@ -82,10 +83,10 @@ function toProtoEvent(event: EventRecord): ProtoEvent {
   };
 }
 
-async function fetchEvents(): Promise<EventRecord[]> {
-  const response = await fetch(`${API_URL}/events?limit=1000`, {
+async function fetchEvents(signal?: AbortSignal): Promise<EventRecord[]> {
+  const response = await fetchWithTimeout(`${API_URL}/events?limit=1000`, {
     headers: { accept: "application/json" },
-  });
+  }, { signal });
   if (!response.ok) throw new Error(`ledger API returned HTTP ${response.status}`);
   const body = (await response.json()) as { data?: EventRecord[] };
   return body.data ?? [];

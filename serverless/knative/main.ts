@@ -7,6 +7,7 @@
 import http from "http";
 import { ServerlessEventPipeline } from "../core/pipeline";
 import { ContractEvent } from "../core/types";
+import { parsePayload } from "./parsePayload";
 
 const pipeline = new ServerlessEventPipeline(
   { targetFormat: "cloudevents" },
@@ -22,8 +23,7 @@ const server = http.createServer(async (req, res) => {
     req.on("data", (chunk) => (body += chunk));
     req.on("end", async () => {
       try {
-        const payload = JSON.parse(body);
-        const event: ContractEvent = payload.data || payload;
+        const event: ContractEvent = parsePayload(body);
         const result = await pipeline.processEvent(event);
 
         res.writeHead(result.success ? 200 : 500, { "Content-Type": "application/cloudevents+json" });
