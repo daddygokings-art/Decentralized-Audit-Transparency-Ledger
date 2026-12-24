@@ -141,7 +141,13 @@ export async function handleVerificationRequest(
 
   if (req.method === "POST" && parts[0] === "verify" && parts.length === 1) {
     try {
-      const body = JSON.parse(await readBody(req)) as { eventHash?: string; proof?: EventProof };
+      let body: { eventHash?: string; proof?: EventProof };
+      try {
+        body = JSON.parse(await readBody(req)) as { eventHash?: string; proof?: EventProof };
+      } catch {
+        sendJson(res, 400, { error: "Invalid JSON body" });
+        return;
+      }
       if (!body.eventHash || !body.proof) {
         sendJson(res, 400, { error: "eventHash and proof are required" });
         return;
